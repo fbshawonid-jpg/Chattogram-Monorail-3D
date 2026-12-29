@@ -1,0 +1,6 @@
+{
+  "name": "Chattogram Monorail 3D",
+  "description": "An elevated 3D transit simulator across Chattogram's proposed monorail network with Captain driving, Passenger ride, guided Training, smart card ticketing, liveries, and interactive route maps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

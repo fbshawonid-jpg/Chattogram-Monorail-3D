@@ -1,0 +1,186 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createInitialPhysicsState,
+  stepTrainPhysics,
+  evaluateStopAlignment,
+  computeAutoPilotControls,
+  mpsToKmh,
+  kmhToMps,
+} from './trainPhysics';
+import {
+  createInitialDoorState,
+  toggleDoors,
+  stepDoorState,
+  areDoorsBlockingMotion,
+} from './doorManager';
+import {
+  createDefaultEconomy,
+  topUpSmartCard,
+  tapInSmartCard,
+  purchaseLivery,
+  purchaseUpgrade,
+  tradeCollectible,
+  buyPass,
+} from './economy';
+import { computeStopReport } from './scoring';
+import { calculateFare, LINES, getSpeedLimitAtT } from '../data/routes';
+
+test('monorail accelerates under throttle and obeys max speed cap', () => {
+  let state = createInitialPhysicsState(0);
+  state.throttle = 1;
+  state.brake = 0;
+
+  for (let i = 0; i < 600; i++) {
+    state = stepTrainPhysics(state, 0.05, {
+      totalLengthM: 2000,
+      maxSpeedKmh: 80,
+      speedLimitKmh: 80,
+      doorsBlockingMotion: false,
+    });
+  }
+
+  assert.ok(state.distanceM > 200, 'train should travel forward substantially');
+  assert.ok(mpsToKmh(state.speedMps) <= 80.01, 'speed should not exceed max cap');
+});
+
+test('emergency brake decelerates faster than service brake', () => {
+  let sService = createInitialPhysicsState(100);
+  sService.speedMps = kmhToMps(60);
+  sService.throttle = 0;
+  sService.brake = 0.8;
+
+  let sEmergency = { ...sService, emergencyBrake: true };
+
+  for (let i = 0; i < 40; i++) {
+    sService = stepTrainPhysics(sService, 0.05, {
+      totalLengthM: 2000,
+      maxSpeedKmh: 80,
+      speedLimitKmh: 80,
+      doorsBlockingMotion: false,
+    });
+    sEmergency = stepTrainPhysics(sEmergency, 0.05, {
+      totalLengthM: 2000,
+      maxSpeedKmh: 80,
+      speedLimitKmh: 80,
+      doorsBlockingMotion: false,
+    });
+  }
+
+  assert.ok(sEmergency.speedMps < sService.speedMps, 'emergency brake stops faster');
+  assert.ok(sEmergency.comfortPenalty > 0, 'emergency braking reduces ride comfort');
+});
+
+test('stop alignment validator enforces ±1.5m perfect marker window', () => {
+  const perfect = evaluateStopAlignment(501.2, 500);
+  assert.equal(perfect.isPerfect, true);
+  assert.equal(perfect.label, 'Perfect Stop');
+
+  const good = evaluateStopAlignment(496.5, 500);
+  assert.equal(good.isPerfect, false);
+  assert.equal(good.inStationZone, true);
+  assert.equal(good.label, 'Good Stop');
+
+  const miss = evaluateStopAlignment(470, 500);
+  assert.equal(miss.inStationZone, false);
+});
+
+test('doors safety lock prevents opening while moving and blocks motion when open', () => {
+  const initial = createInitialDoorState();
+  const blocked = toggleDoors(initial, 5.0, true);
+  assert.equal(blocked.state, 'closed');
+  assert.equal(blocked.lastActionWarning, true);
+
+  let opening = toggleDoors(initial, 0.0, true);
+  assert.equal(opening.state, 'opening');
+  assert.equal(areDoorsBlockingMotion(opening), true);
+
+  for (let i = 0; i < 40; i++) {
+    opening = stepDoorState(opening, 0.05);
+  }
+  assert.equal(opening.state, 'open');
+  assert.equal(opening.progress, 1);
+
+  let train = createInitialPhysicsState(100);
+  train.throttle = 1;
+  train.brake = 0;
+  train = stepTrainPhysics(train, 0.05, {
+    totalLengthM: 2000,
+    maxSpeedKmh: 80,
+    speedLimitKmh: 80,
+    doorsBlockingMotion: areDoorsBlockingMotion(opening),
+  });
+  assert.equal(train.speedMps, 0);
+});
+
+test('autopilot reaches target station accurately', () => {
+  let state = createInitialPhysicsState(0);
+  const targetM = 300;
+  for (let i = 0; i < 1600; i++) {
+    const ap = computeAutoPilotControls(state.distanceM, state.speedMps, targetM, 65);
+    state.throttle = ap.throttle;
+    state.brake = ap.brake;
+    state = stepTrainPhysics(state, 0.05, {
+      totalLengthM: 1000,
+      maxSpeedKmh: 80,
+      speedLimitKmh: 65,
+      doorsBlockingMotion: false,
+    });
+    if (Math.abs(targetM - state.distanceM) < 1.2 && state.speedMps < 0.15) break;
+  }
+  assert.ok(Math.abs(targetM - state.distanceM) <= 1.8, `expected near 300m, got ${state.distanceM}`);
+});
+
+test('economy smart card top-up, pass, livery, upgrade, and trading work properly', () => {
+  let eco = createDefaultEconomy();
+  eco = topUpSmartCard(eco, 100);
+  assert.equal(eco.walletBdt, 300);
+  assert.equal(eco.smartCardBalance, 350);
+
+  const tapRes = tapInSmartCard(eco, 'bahaddarhat', 30);
+  assert.equal(tapRes.ok, true);
+  assert.equal(tapRes.charged, 30);
+  eco = tapRes.next;
+  assert.equal(eco.smartCardBalance, 320);
+
+  const passRes = buyPass(eco, 'day');
+  assert.equal(passRes.ok, true);
+  assert.equal(passRes.cost, 90);
+  eco = passRes.next;
+
+  const livRes = purchaseLivery(eco, 'port-blue');
+  assert.equal(livRes.ok, true);
+  eco = livRes.next;
+  assert.equal(eco.equippedLiveryId, 'port-blue');
+
+  const tradeBuy = tradeCollectible(eco, 'badge-tigerpass', 'buy', 50);
+  assert.equal(tradeBuy.ok, true);
+  eco = tradeBuy.next;
+  assert.equal(eco.collectibles['badge-tigerpass'], 1);
+
+  const upgFail = purchaseUpgrade(eco, 'brake-2'); // costs 480, wallet is 0
+  assert.equal(upgFail.ok, false);
+});
+
+test('scoring computes S grade for accurate comfortable on-time stop', () => {
+  const report = computeStopReport({
+    stationName: 'Chawkbazar',
+    stationBangla: 'চকবাজার',
+    stopOffsetM: 0.4,
+    elapsedSec: 40,
+    targetSec: 45,
+    speedViolationSec: 0,
+    comfortPenalty: 0,
+    peakActive: true,
+  });
+  assert.equal(report.grade, 'S');
+  assert.equal(report.peakMultiplier, 1.5);
+  assert.ok(report.satisfaction >= 95);
+});
+
+test('routes provide valid bilingual stations, fares, and speed limits', () => {
+  assert.equal(LINES.line1.stations.length, 6);
+  assert.ok(calculateFare('line1', 0, 3) > calculateFare('line1', 0, 1));
+  const approachLimit = getSpeedLimitAtT(LINES.line1, LINES.line1.stations[1].t);
+  assert.equal(approachLimit, LINES.line1.stations[1].approachSpeedKmh);
+});
