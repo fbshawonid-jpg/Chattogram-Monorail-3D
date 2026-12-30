@@ -196,6 +196,197 @@ export function createStationSignTexture(
   return tex;
 }
 
+/** Deep-teal hanging bilingual platform directional signboard matching reference image 1 */
+export function createPlatformSignTexture(
+  englishName: string,
+  banglaName: string,
+  platformNum: 1 | 2,
+  lineHex: string,
+  maxAnisotropy = 4
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 768;
+  canvas.height = 148;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = lineHex;
+  ctx.fillRect(0, 0, 768, 148);
+
+  // Subtle top/bottom highlight border
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  ctx.fillRect(0, 0, 768, 6);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.fillRect(0, 140, 768, 8);
+
+  // Left: Station name (Bangla + English)
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 38px sans-serif';
+  ctx.fillText(banglaName, 28, 54);
+  ctx.font = '700 28px Outfit, sans-serif';
+  ctx.fillText(englishName.toUpperCase(), 28, 104);
+
+  // Center vertical divider
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.fillRect(420, 24, 3, 100);
+
+  // Right: Platform label
+  const platBn = platformNum === 1 ? 'প্ল্যাটফর্ম ১' : 'প্ল্যাটফর্ম ২';
+  ctx.font = '700 36px sans-serif';
+  ctx.fillText(platBn, 448, 54);
+  ctx.font = '700 28px Outfit, sans-serif';
+  ctx.fillText(`PLATFORM ${platformNum}`, 448, 104);
+
+  // Right arrow icon
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(676, 74);
+  ctx.lineTo(732, 74);
+  ctx.moveTo(708, 50);
+  ctx.lineTo(734, 74);
+  ctx.lineTo(708, 98);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/** Crisp white hanging "বাহির | WAY OUT" exit signboard matching reference image 1 */
+export function createWayOutSignTexture(maxAnisotropy = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 384;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#f2f4f5';
+  ctx.fillRect(0, 0, 384, 128);
+  ctx.strokeStyle = '#2a353c';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 376, 120);
+
+  ctx.fillStyle = '#182228';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 40px sans-serif';
+  ctx.fillText('বাহির', 132, 48);
+  ctx.font = '700 30px Outfit, sans-serif';
+  ctx.fillText('WAY OUT', 132, 92);
+
+  // Exit box arrow icon
+  ctx.fillStyle = '#182228';
+  ctx.fillRect(268, 22, 84, 84);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 8;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(290, 84);
+  ctx.lineTo(330, 44);
+  ctx.moveTo(302, 44);
+  ctx.lineTo(330, 44);
+  ctx.lineTo(330, 72);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/** Dark suspended LED Arrival Board with amber text matching reference image 1 */
+export function createLedArrivalBoardTexture(
+  platformNum: 1 | 2,
+  dest1: string,
+  dest2: string,
+  maxAnisotropy = 4
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#15191d';
+  ctx.fillRect(0, 0, 640, 192);
+  ctx.strokeStyle = '#39464f';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(3, 3, 634, 186);
+
+  // Subtle recessed scanline bezel
+  ctx.fillStyle = '#0d1013';
+  ctx.fillRect(16, 16, 608, 160);
+
+  // Header row
+  ctx.fillStyle = '#f2c14e';
+  ctx.font = '700 22px JetBrains Mono, monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`PLATFORM ${platformNum}:`, 32, 44);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#73e2a7';
+  ctx.fillText(platformNum === 1 ? 'OUTBOUND' : 'INBOUND', 606, 44);
+
+  // Divider hairline
+  ctx.fillStyle = '#2d3740';
+  ctx.fillRect(28, 66, 584, 3);
+
+  // LED rows
+  ctx.textAlign = 'left';
+  ctx.font = '700 32px JetBrains Mono, monospace';
+  ctx.fillStyle = '#ffbf47';
+  ctx.fillText(`1: ${dest1.toUpperCase().slice(0, 14)}`, 32, 102);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('ARRIVING', 606, 102);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffaa33';
+  ctx.fillText(`2: ${dest2.toUpperCase().slice(0, 14)}`, 32, 148);
+  ctx.textAlign = 'right';
+  ctx.fillText('3 MIN', 606, 148);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/** Exterior concourse facade bilingual fascia sign matching reference image 2 */
+export function createConcourseFasciaTexture(
+  englishName: string,
+  banglaName: string,
+  maxAnisotropy = 4
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 768;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#eae7e0';
+  ctx.fillRect(0, 0, 768, 160);
+  ctx.fillStyle = '#0E7C7B';
+  ctx.fillRect(0, 0, 768, 10);
+  ctx.fillRect(0, 150, 768, 10);
+
+  ctx.fillStyle = '#152026';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 46px sans-serif';
+  ctx.fillText(`${banglaName} মনোরেল স্টেশন`, 384, 58);
+  ctx.font = '700 32px Outfit, sans-serif';
+  ctx.fillText(`${englishName.toUpperCase()} MONORAIL STATION`, 384, 114);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
 export function createContactShadowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;

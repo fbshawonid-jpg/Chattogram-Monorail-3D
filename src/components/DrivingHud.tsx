@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type RefObject } from 'react';
 import {
   ArrowDown,
   Camera,
@@ -9,6 +9,8 @@ import {
   DoorOpen,
   Lightbulb,
   Map as MapIcon,
+  Megaphone,
+  MegaphoneOff,
   Pause,
   RotateCcw,
   Settings,
@@ -18,6 +20,7 @@ import {
   VolumeX,
   Wind,
 } from 'lucide-react';
+import { CaptainConsole } from './CaptainConsole';
 import type {
   CameraMode,
   EconomyState,
@@ -35,6 +38,7 @@ interface DrivingHudProps {
   mode: GameMode;
   weather: WeatherMode;
   muted: boolean;
+  announcementsMuted: boolean;
   toggles: FeatureToggles;
   economy: EconomyState;
   onThrottleChange: (v: number) => void;
@@ -53,10 +57,13 @@ interface DrivingHudProps {
   onOpenShop: () => void;
   onOpenSettings: () => void;
   onToggleMute: () => void;
+  onToggleAnnouncementsMute: () => void;
   onPause: () => void;
   onPassengerTapIn: (fare: number) => void;
   onBoardTrain: () => void;
+  onExitTrain: () => void;
   tapError: string | null;
+  fpsRef: RefObject<HTMLSpanElement | null>;
 }
 
 const TRAINING_STEPS = [
@@ -74,6 +81,7 @@ export function DrivingHud({
   mode,
   weather,
   muted,
+  announcementsMuted,
   toggles,
   economy,
   onThrottleChange,
@@ -92,12 +100,16 @@ export function DrivingHud({
   onOpenShop,
   onOpenSettings,
   onToggleMute,
+  onToggleAnnouncementsMute,
   onPause,
   onPassengerTapIn,
   onBoardTrain,
+  onExitTrain,
   tapError,
+  fpsRef,
 }: DrivingHudProps) {
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [showFps, setShowFps] = useState(true);
 
   const currentStation =
     line.stations[hud.currentStationIndex] ?? line.stations[0];
@@ -111,6 +123,28 @@ export function DrivingHud({
   const distDisplay =
     distDisplayM >= 1000 ? `${(distDisplayM / 1000).toFixed(2)} km` : `${distDisplayM} m`;
   const passengerFare = calculateFare(line.id, 0, line.stations.length - 1);
+  void onPassengerTapIn;
+  void passengerFare;
+  void tapError;
+  const activeTicket = hud.passengerActiveTicket;
+  const routeFromLabel =
+    mode === 'passenger' && activeTicket ? activeTicket.fromName : currentStation.name;
+  const routeToLabel =
+    mode === 'passenger' && activeTicket
+      ? hud.passengerStage === 'platform_waiting' ||
+        hud.passengerStage === 'platform_ready' ||
+        hud.passengerStage === 'arrived_destination'
+        ? activeTicket.toName
+        : nextStation.name
+      : nextStation.name;
+  const subStationBangla =
+    mode === 'passenger' &&
+    activeTicket &&
+    (hud.passengerStage === 'platform_waiting' ||
+      hud.passengerStage === 'platform_ready' ||
+      hud.passengerStage === 'arrived_destination')
+      ? activeTicket.toBangla
+      : nextStation.bangla;
   const showDoorCounts =
     hud.doorState === 'opening' ||
     hud.doorState === 'open' ||
@@ -129,7 +163,7 @@ export function DrivingHud({
               style={{ backgroundColor: line.colorHex }}
             >
               <span className="text-xs font-display font-bold tracking-wide truncate">
-                {currentStation.name} → {nextStation.name}
+                {routeFromLabel} → {routeToLabel}
               </span>
               <span className="text-xs font-mono-num font-bold shrink-0">
                 {distDisplay}
@@ -137,7 +171,7 @@ export function DrivingHud({
             </div>
             <div className="px-3 py-1.5 flex items-center justify-between gap-3 text-xs">
               <span className="text-[#dce7eb] font-medium truncate">
-                {nextStation.bangla} · Limit {hud.speedLimitKmh} km/h
+                {subStationBangla} · Limit {hud.speedLimitKmh} km/h
               </span>
               <span className="flex items-center gap-2 text-[#9cb6bf] font-mono-num shrink-0">
                 <span className="inline-flex items-center gap-1 text-[#d7eceb]" title="Passengers onboard">
@@ -168,11 +202,14 @@ export function DrivingHud({
             </div>
           </div>
 
-          {/* Bilingual Announcement Banner */}
+          {/* Crisp Bilingual English + Bangla Announcement Banner */}
           {toggles.bilingualAnnouncements && hud.announcementText && (
-            <div className="bg-[rgba(12,24,30,0.82)] border border-white/10 rounded-md px-2.5 py-1 text-[11px] text-[#e5eff2] leading-snug">
-              <div>{hud.announcementText}</div>
-              <div className="text-[#9fd9d6]">{hud.announcementBangla}</div>
+            <div className="bg-[rgba(10,22,28,0.9)] border border-[#2ad1c9]/35 rounded-md px-3 py-1.5 text-[11px] leading-snug shadow-lg flex items-start gap-2">
+              <Megaphone className="w-3.5 h-3.5 text-[#3ee4dc] shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-[#f4f7f8] font-semibold">{hud.announcementText}</div>
+                <div className="text-[#9ee8e4] font-medium">{hud.announcementBangla}</div>
+              </div>
             </div>
           )}
 
@@ -228,6 +265,21 @@ export function DrivingHud({
 
         {/* Top-Right Compact Utility Controls */}
         <div className="pointer-events-auto flex items-center gap-1.5 bg-[rgba(12,24,30,0.86)] border border-white/14 p-1 rounded-lg shadow-lg shadow-black/25">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              setShowFps((v) => !v);
+            }}
+            title={showFps ? 'Hide FPS Counter' : 'Show FPS Counter'}
+            aria-label={showFps ? 'Hide FPS Counter' : 'Show FPS Counter'}
+            className="h-7 px-1.5 rounded bg-black/35 hover:bg-white/12 border border-white/10 text-[10px] font-mono-num font-semibold text-[#5cf0e8] cursor-pointer whitespace-nowrap"
+          >
+            <span ref={fpsRef} className={showFps ? '' : 'hidden'}>
+              -- FPS
+            </span>
+            {!showFps && <span className="text-[#8fb0ba]">FPS</span>}
+          </button>
           <div className="hidden sm:flex items-center gap-2 px-2 text-xs font-mono-num text-[#f4f7f8]">
             <span>৳{economy.walletBdt}</span>
             {hud.peakActive && (
@@ -311,6 +363,24 @@ export function DrivingHud({
             type="button"
             onClick={(e) => {
               e.currentTarget.blur();
+              onToggleAnnouncementsMute();
+            }}
+            aria-label={announcementsMuted ? 'Unmute Voice Announcements' : 'Mute Voice Announcements'}
+            title={announcementsMuted ? 'Voice Announcements Muted' : 'Mute Voice Announcements'}
+            className={`w-9 h-9 flex items-center justify-center rounded-md hover:bg-white/12 cursor-pointer ${
+              announcementsMuted ? 'text-[#f87171]' : 'text-[#5cf0e8]'
+            }`}
+          >
+            {announcementsMuted ? (
+              <MegaphoneOff className="w-4 h-4" />
+            ) : (
+              <Megaphone className="w-4 h-4" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
               onToggleMute();
             }}
             aria-label={muted ? 'Unmute Audio' : 'Mute Audio'}
@@ -336,50 +406,145 @@ export function DrivingHud({
 
       {/* Bottom Dock: Passenger Onboarding vs. Captain Control Desk */}
       <div className="flex flex-col items-center gap-1.5">
-        {mode === 'passenger' && !hud.passengerBoarded ? (
-          <div className="pointer-events-auto bg-[rgba(12,24,30,0.92)] border border-white/15 rounded-xl px-5 py-4 max-w-md w-full shadow-2xl shadow-black/40 flex flex-col gap-3">
-            <div className="flex items-center justify-between">
+        {mode === 'passenger' &&
+        (hud.passengerStage === 'booking' ||
+          hud.passengerStage === 'confirmed' ||
+          hud.passengerStage === 'trip_complete') ? null : mode === 'passenger' &&
+          hud.passengerStage === 'platform_waiting' ? (
+          <div
+            data-testid="platform-waiting-card"
+            className="pointer-events-auto bg-[rgba(12,24,30,0.94)] border border-[#2ad1c9]/50 rounded-xl px-5 py-4 max-w-md w-full shadow-2xl shadow-black/40 flex flex-col gap-2.5"
+          >
+            <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="font-display font-bold text-base text-white">
-                  {line.stations[0].name} Platform
+                  {activeTicket?.fromName ?? line.stations[0].name} Platform
                 </div>
                 <div className="text-xs text-[#9edbd8]">
-                  {line.stations[0].bangla} · Smart Card ৳{economy.smartCardBalance}
+                  {activeTicket?.fromBangla ?? line.stations[0].bangla} · To {activeTicket?.toName}
                 </div>
               </div>
-              <span className="text-xs font-mono-num text-[#d4e4ea]">
-                Fare ৳{passengerFare}
+              <span className="px-2.5 py-1 rounded-md bg-[#0E7C7B]/40 border border-[#2ad1c9]/45 font-mono-num text-xs font-bold text-[#7ef4ee]">
+                {hud.passengerArrivalCountdownSec !== null && hud.passengerArrivalCountdownSec > 0
+                  ? `${hud.passengerArrivalCountdownSec}s`
+                  : 'Arriving'}
               </span>
             </div>
-            {tapError && (
-              <div className="text-xs text-[#fca5a5] font-medium">{tapError}</div>
-            )}
-            <div className="flex items-center gap-2">
-              {!hud.passengerTappedIn ? (
-                <button
-                  type="button"
-                  onClick={() => onPassengerTapIn(passengerFare)}
-                  className="flex-1 py-2.5 px-4 rounded-lg bg-[#0E7C7B] hover:bg-[#119492] text-white font-display font-bold text-sm cursor-pointer transition-colors"
-                >
-                  Tap Smart Card ({economy.activeTicket === 'single' ? `৳${passengerFare}` : 'Pass'})
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onBoardTrain}
-                  className="flex-1 py-2.5 px-4 rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white font-display font-bold text-sm cursor-pointer transition-colors"
-                >
-                  Board Monorail & Depart
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onOpenShop}
-                className="py-2.5 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-semibold cursor-pointer"
-              >
-                Top Up
-              </button>
+            <div className="flex items-center justify-between text-sm font-semibold text-[#e6f5f6]">
+              <span>
+                {hud.passengerArrivalCountdownSec !== null && hud.passengerArrivalCountdownSec > 0
+                  ? `Next train arriving in ${hud.passengerArrivalCountdownSec}s...`
+                  : 'Train pulling into platform...'}
+              </span>
+              <span className="text-[11px] text-[#9ec4ce] font-mono-num">
+                Please stand behind PSD
+              </span>
             </div>
+            <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full bg-[#2ad1c9] transition-all duration-300"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.max(
+                      10,
+                      ((8 - (hud.passengerArrivalCountdownSec ?? 0)) / 8) * 100
+                    )
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        ) : mode === 'passenger' && hud.passengerStage === 'platform_ready' ? (
+          <div
+            data-testid="platform-ready-card"
+            className="pointer-events-auto bg-[rgba(12,24,30,0.94)] border border-[#4ade80]/55 rounded-xl px-5 py-4 max-w-md w-full shadow-2xl shadow-black/40 flex flex-col gap-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="font-display font-bold text-base text-white">
+                  {activeTicket?.fromName ?? line.stations[0].name} Platform · Doors Open
+                </div>
+                <div className="text-xs text-[#9edbd8]">
+                  Ticket: {activeTicket?.id} · Destination: {activeTicket?.toName}
+                </div>
+              </div>
+              <span className="px-2 py-1 rounded bg-[#16a34a]/30 border border-[#4ade80]/50 text-[11px] font-bold text-[#bbf7d0] whitespace-nowrap">
+                Ready
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="board-train-btn"
+              onClick={onBoardTrain}
+              className="w-full py-3 px-4 rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white font-display font-bold text-sm cursor-pointer transition-colors"
+            >
+              Board Train
+            </button>
+          </div>
+        ) : mode === 'passenger' && hud.passengerStage === 'arrived_destination' ? (
+          <div
+            data-testid="arrived-destination-card"
+            className="pointer-events-auto bg-[rgba(12,24,30,0.95)] border border-[#2ad1c9]/65 rounded-xl px-5 py-4 max-w-md w-full shadow-2xl shadow-black/45 flex flex-col gap-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="font-display font-bold text-base text-white">
+                  Arrived at {activeTicket?.toName ?? currentStation.name}
+                </div>
+                <div className="text-xs text-[#9ee8e4]">
+                  {activeTicket?.toBangla ?? currentStation.bangla} · Doors &amp; PSDs Open
+                </div>
+              </div>
+              <DoorOpen className="w-5 h-5 text-[#4ade80] shrink-0" />
+            </div>
+            <button
+              type="button"
+              data-testid="exit-train-btn"
+              onClick={onExitTrain}
+              className="w-full py-3 px-4 rounded-lg bg-[#0E7C7B] hover:bg-[#129998] text-white font-display font-bold text-sm cursor-pointer transition-colors"
+            >
+              Exit Train
+            </button>
+          </div>
+        ) : mode !== 'passenger' ? (
+          <div className="pointer-events-auto flex flex-col items-center w-full">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setDockCollapsed((v) => !v);
+              }}
+              className="flex items-center gap-1 px-3 py-0.5 rounded-t-md bg-[#0c1419] border border-b-0 border-[#263842] text-[10px] font-medium text-[#cfe0e5] hover:text-white cursor-pointer"
+            >
+              {dockCollapsed ? (
+                <>
+                  <ChevronUp className="w-3.5 h-3.5" />
+                  <span>Show Console</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                  <span>Hide Console</span>
+                </>
+              )}
+            </button>
+
+            {!dockCollapsed && (
+              <CaptainConsole
+                hud={hud}
+                line={line}
+                toggles={toggles}
+                onThrottleChange={onThrottleChange}
+                onBrakeChange={onBrakeChange}
+                onEmergencyBrake={onEmergencyBrake}
+                onToggleDoors={onToggleDoors}
+                onHorn={onHorn}
+                onToggleHeadlights={onToggleHeadlights}
+                onToggleWipers={onToggleWipers}
+                onToggleAutoPilot={onToggleAutoPilot}
+              />
+            )}
           </div>
         ) : (
           <div className="pointer-events-auto flex flex-col items-center max-w-[940px] w-full">
@@ -407,7 +572,6 @@ export function DrivingHud({
 
             {!dockCollapsed && (
               <div className="w-full bg-[rgba(12,24,30,0.92)] border border-white/14 rounded-xl px-4 py-1.5 shadow-2xl shadow-black/45 flex flex-wrap md:flex-nowrap items-center justify-between gap-4">
-                {/* Digital Speedometer */}
                 <div className="flex items-center gap-3 shrink-0 min-w-[132px]">
                   <div>
                     <div
@@ -423,124 +587,37 @@ export function DrivingHud({
                   </div>
                 </div>
 
-                {/* Camera Pills */}
-                {mode === 'passenger' ? (
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-xs text-[#a5c0c8] mr-1">Auto-Pilot Active</span>
-                    {(
-                      [
-                        { id: 'passenger', label: 'Window Seat' },
-                        { id: 'chase', label: 'Exterior' },
-                        { id: 'orbit', label: 'Orbit' },
-                      ] as const
-                    ).map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => onSetCamera(c.id)}
-                        className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
-                          hud.cameraMode === c.id
-                            ? 'bg-[#0E7C7B] text-white'
-                            : 'bg-white/10 text-[#d3e2e7] hover:bg-white/15'
-                        }`}
-                      >
-                        {c.label}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  /* Interactive Throttle Lever + Fine Sliders */
-                  <div className="flex items-center gap-4 flex-1 min-w-[260px]">
-                    {/* Tactile Tilting Lever */}
-                    <div
-                      className="hidden sm:flex flex-col items-center justify-center shrink-0 px-2"
-                      title="Drag sliders or press W/S to shift power lever"
-                    >
-                      <div className="relative w-12 h-12 rounded-md bg-[#0b151a] border border-white/15 flex items-center justify-center overflow-hidden">
-                        {/* Quadrant slot */}
-                        <div className="w-1.5 h-8 rounded-full bg-white/15" />
-                        {/* Tilting arm */}
-                        <div
-                          className="absolute bottom-2 left-1/2 -translate-x-1/2 w-1.5 h-7 origin-bottom rounded-full transition-transform duration-100"
-                          style={{
-                            transform: `translateX(-50%) rotate(${Math.round(
-                              (hud.throttle - hud.brake) * 32
-                            )}deg)`,
-                            backgroundColor:
-                              hud.emergencyBrake
-                                ? '#ef4444'
-                                : hud.throttle > hud.brake + 0.05
-                                  ? '#10b981'
-                                  : '#f59e0b',
-                          }}
-                        >
-                          <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-5 h-2.5 rounded-sm bg-[#f4f7f8] border border-black/40 shadow" />
-                        </div>
-                      </div>
-                      <span className="text-[9px] font-mono-num text-[#9bb7c0] mt-0.5 uppercase tracking-wider">
-                        {hud.emergencyBrake
-                          ? 'E-STOP'
-                          : hud.throttle > 0.05
-                            ? `P+${Math.round(hud.throttle * 100)}`
-                            : hud.brake > 0.05
-                              ? `B-${Math.round(hud.brake * 100)}`
-                              : 'IDLE'}
-                      </span>
-                    </div>
-
-                    <label className="flex flex-col gap-1 flex-1">
-                      <span className="flex items-center justify-between text-[11px] text-[#9dddc2]">
-                        <span>Throttle</span>
-                        <span className="font-mono-num">{Math.round(hud.throttle * 100)}%</span>
-                      </span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={Math.round(hud.throttle * 100)}
-                        onChange={(e) => onThrottleChange(Number(e.target.value) / 100)}
-                        style={{ '--thumb-color': '#10b981' } as React.CSSProperties}
-                        className="rail-slider w-full"
-                        aria-label="Throttle"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 flex-1">
-                      <span className="flex items-center justify-between text-[11px] text-[#fbd280]">
-                        <span>Brake</span>
-                        <span className="font-mono-num">{Math.round(hud.brake * 100)}%</span>
-                      </span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={Math.round(hud.brake * 100)}
-                        onChange={(e) => onBrakeChange(Number(e.target.value) / 100)}
-                        style={{ '--thumb-color': '#f59e0b' } as React.CSSProperties}
-                        className="rail-slider w-full"
-                        aria-label="Service Brake"
-                      />
-                    </label>
-                  </div>
-                )}
-
-                {/* Tactile Transit Action Buttons */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {mode !== 'passenger' && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs text-[#a5c0c8] mr-1">
+                    {hud.passengerStage === 'boarding_countdown' && hud.passengerBoardCountdownSec !== null
+                      ? `Doors closing in ${hud.passengerBoardCountdownSec}s...`
+                      : activeTicket
+                        ? `Ticket: ${activeTicket.fromName} → ${activeTicket.toName}`
+                        : 'Auto-Pilot Active'}
+                  </span>
+                  {(
+                    [
+                      { id: 'passenger', label: 'Window Seat' },
+                      { id: 'chase', label: 'Exterior' },
+                      { id: 'orbit', label: 'Orbit' },
+                    ] as const
+                  ).map((c) => (
                     <button
+                      key={c.id}
                       type="button"
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        onEmergencyBrake();
-                      }}
-                      className={`px-3 py-2 rounded-md text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
-                        hud.emergencyBrake
-                          ? 'bg-[#dc2626] text-white'
-                          : 'bg-[#7f1d1d] hover:bg-[#991b1b] text-[#fee2e2]'
+                      onClick={() => onSetCamera(c.id)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                        hud.cameraMode === c.id
+                          ? 'bg-[#0E7C7B] text-white'
+                          : 'bg-white/10 text-[#d3e2e7] hover:bg-white/15'
                       }`}
                     >
-                      E-Brake
+                      {c.label}
                     </button>
-                  )}
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -602,22 +679,6 @@ export function DrivingHud({
                   >
                     <Wind className="w-4 h-4" />
                   </button>
-                  {mode !== 'passenger' && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        onToggleAutoPilot();
-                      }}
-                      className={`px-2.5 py-2 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap ${
-                        toggles.autoPilot
-                          ? 'bg-[#0E7C7B] text-white'
-                          : 'bg-white/10 hover:bg-white/18 text-[#d3e2e7]'
-                      }`}
-                    >
-                      Auto
-                    </button>
-                  )}
                 </div>
               </div>
             )}

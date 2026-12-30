@@ -22,6 +22,7 @@ import {
   type GameMode,
   type HudSnapshot,
   type LineId,
+  type PassengerTicket,
   type StopScoreReport,
   type TicketType,
   type WeatherMode,
@@ -32,6 +33,11 @@ import { MapModal } from './components/MapModal';
 import { EconomyModal } from './components/EconomyModal';
 import { SettingsModal } from './components/SettingsModal';
 import { PauseModal, TripSummaryModal } from './components/StatusModal';
+import {
+  TicketBookingPanel,
+  TicketConfirmedCard,
+  TripCompleteCard,
+} from './components/PassengerModals';
 
 const INITIAL_HUD: HudSnapshot = {
   speedKmh: 0,
@@ -74,11 +80,18 @@ const INITIAL_HUD: HudSnapshot = {
   exitedCount: 0,
   boardedCount: 0,
   reduceSpeedWarning: false,
+  passengerStage: 'booking',
+  passengerScenario: null,
+  passengerArrivalCountdownSec: null,
+  passengerBoardCountdownSec: null,
+  passengerActiveTicket: null,
+  passengerTravelDir: 1,
 };
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<MonorailEngine | null>(null);
+  const fpsRef = useRef<HTMLSpanElement | null>(null);
 
   const [phase, setPhase] = useState<AppPhase>('title');
   const [mode, setMode] = useState<GameMode>('driver');
@@ -86,12 +99,15 @@ export default function App() {
   const [weather, setWeather] = useState<WeatherMode>('afternoon');
   const [toggles, setToggles] = useState<FeatureToggles>(DEFAULT_TOGGLES);
   const [muted, setMuted] = useState(false);
+  const [announcementsMuted, setAnnouncementsMuted] = useState(false);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [economy, setEconomy] = useState<EconomyState>(() => loadEconomy());
 
   const [activeModal, setActiveModal] = useState<'none' | 'map' | 'shop' | 'settings'>('none');
   const [stopToast, setStopToast] = useState<StopScoreReport | null>(null);
   const [tapError, setTapError] = useState<string | null>(null);
+  const [bookingError, setBookingError] = useState<string | null>(null);
+  const [bookingInitialFromIdx, setBookingInitialFromIdx] = useState(0);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [engineRetry, setEngineRetry] = useState(0);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
@@ -133,6 +149,11 @@ export default function App() {
           onHudUpdate: (snapshot) => {
             setHud(snapshot);
           },
+          onFpsUpdate: (fps) => {
+            if (fpsRef.current) {
+              fpsRef.current.textContent = `${fps} FPS`;
+            }
+          },
           onStopComplete: (report, isFinalStop) => {
             setEconomy((prev) => {
               const nextCollectibles = { ...prev.collectibles };
@@ -170,6 +191,10 @@ export default function App() {
           reqMode === 'passenger' ? 'passenger' : reqMode === 'training' ? 'training' : 'driver';
         setMode(nextMode);
         engine.setMode(nextMode);
+        if (nextMode === 'passenger') {
+          setBookingInitialFromIdx(0);
+          engine.startPassengerBooking(0);
+        }
         engine.setPhase('playing', false);
         setPhase('playing');
       }
@@ -230,7 +255,12 @@ export default function App() {
     setActiveModal('none');
     setStopToast(null);
     setTapError(null);
+    setBookingError(null);
     engineRef.current?.setMode(mode);
+    if (mode === 'passenger') {
+      setBookingInitialFromIdx(0);
+      engineRef.current?.startPassengerBooking(0);
+    }
     engineRef.current?.setPhase('playing');
     setPhase('playing');
   };
@@ -272,6 +302,65 @@ export default function App() {
     setTapError(null);
     setEconomy(res.next);
     engineRef.current?.setPassengerTapped(true);
+  };
+
+  const handlePayPassengerTicket = (fromIdx: number, toIdx: number, fare: number) => {
+    const activeLine = LINES[lineId];
+    const fromSt = activeLine.stations[fromIdx];
+    const toSt = activeLine.stations[toIdx];
+    if (!fromSt || !toSt || fromIdx === toIdx) return;
+
+    if (economy.smartCardBalance < fare) {
+      setBookingError(
+        `Insufficient Smart Card balance (need ৳${fare}, have ৳${economy.smartCardBalance}). Click +100 to top up from Wallet.`
+      );
+      return;
+    }
+
+    setBookingError(null);
+    setEconomy((prev) => ({
+      ...prev,
+      smartCardBalance: prev.smartCardBalance - fare,
+      tappedIn: true,
+      tapInStationId: fromSt.id,
+    }));
+
+    const ticketCode = `CTG-${activeLine.code}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const ticket: PassengerTicket = {
+      id: ticketCode,
+      lineId,
+      fromIdx,
+      toIdx,
+      fromName: fromSt.name,
+      fromBangla: fromSt.bangla,
+      toName: toSt.name,
+      toBangla: toSt.bangla,
+      farePaid: fare,
+      stops: Math.abs(toIdx - fromIdx),
+    };
+    engineRef.current?.confirmPassengerTicket(ticket);
+  };
+
+  const handleProceedToPlatform = () => {
+    const params = new URLSearchParams(window.location.search);
+    const reqScenario = params.get('scenario');
+    const forced =
+      reqScenario === 'waiting' || reqScenario === 'approaching' ? reqScenario : undefined;
+    engineRef.current?.enterPassengerPlatform(forced);
+  };
+
+  const handleBookAnother = () => {
+    const nextFrom = hud.passengerActiveTicket?.toIdx ?? 0;
+    setBookingError(null);
+    setBookingInitialFromIdx(nextFrom);
+    engineRef.current?.startPassengerBooking(nextFrom);
+  };
+
+  const handleReturnHome = () => {
+    setActiveModal('none');
+    setBookingError(null);
+    engineRef.current?.setPhase('title');
+    setPhase('title');
   };
 
   const handleBuyPass = (type: TicketType) => {
@@ -360,6 +449,7 @@ export default function App() {
           mode={mode}
           weather={weather}
           muted={muted}
+          announcementsMuted={announcementsMuted}
           toggles={toggles}
           economy={economy}
           onThrottleChange={(v) => engineRef.current?.setThrottle(v)}
@@ -382,15 +472,61 @@ export default function App() {
             setMuted(next);
             engineRef.current?.setMuted(next);
           }}
+          onToggleAnnouncementsMute={() => {
+            const next = !announcementsMuted;
+            setAnnouncementsMuted(next);
+            engineRef.current?.setAnnouncementsMuted(next);
+          }}
           onPause={() => {
             engineRef.current?.setPhase('paused');
             setPhase('paused');
           }}
           onPassengerTapIn={handlePassengerTap}
           onBoardTrain={() => engineRef.current?.boardAsPassenger()}
+          onExitTrain={() => engineRef.current?.exitPassengerTrain()}
           tapError={tapError}
+          fpsRef={fpsRef}
         />
       )}
+
+      {/* Passenger Mode End-to-End Ticket Booking, Confirmation & Trip Complete Modals */}
+      {phase === 'playing' && mode === 'passenger' && activeModal === 'none' && hud.passengerStage === 'booking' && (
+        <TicketBookingPanel
+          line={LINES[lineId]}
+          economy={economy}
+          initialFromIdx={bookingInitialFromIdx}
+          error={bookingError}
+          onTopUp={(amt) => {
+            setBookingError(null);
+            setEconomy((prev) => topUpSmartCard(prev, amt));
+          }}
+          onPay={handlePayPassengerTicket}
+          onReturnHome={handleReturnHome}
+        />
+      )}
+
+      {phase === 'playing' &&
+        mode === 'passenger' &&
+        hud.passengerStage === 'confirmed' &&
+        hud.passengerActiveTicket && (
+          <TicketConfirmedCard
+            ticket={hud.passengerActiveTicket}
+            remainingBalance={economy.smartCardBalance}
+            onProceedToPlatform={handleProceedToPlatform}
+          />
+        )}
+
+      {phase === 'playing' &&
+        mode === 'passenger' &&
+        hud.passengerStage === 'trip_complete' &&
+        hud.passengerActiveTicket && (
+          <TripCompleteCard
+            ticket={hud.passengerActiveTicket}
+            remainingBalance={economy.smartCardBalance}
+            onBookAnother={handleBookAnother}
+            onReturnHome={handleReturnHome}
+          />
+        )}
 
       {/* Intermediate Station Stop Toast */}
       {stopToast && phase === 'playing' && (

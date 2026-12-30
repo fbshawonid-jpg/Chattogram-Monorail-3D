@@ -281,6 +281,13 @@ export function calculateFare(lineId: LineId, fromIdx: number, toIdx: number): n
   return line.baseFare + (stops - 1) * 10;
 }
 
+/** Passenger ticket fare: ৳20 base + ৳10 per stop */
+export function calculatePassengerFare(fromIdx: number, toIdx: number): number {
+  const stops = Math.abs(toIdx - fromIdx);
+  if (stops === 0) return 0;
+  return 20 + stops * 10;
+}
+
 /** Determine active speed limit (km/h) for a normalized track position t */
 export function getSpeedLimitAtT(line: LineDef, t: number): number {
   let limit = line.maxSpeedKmh;

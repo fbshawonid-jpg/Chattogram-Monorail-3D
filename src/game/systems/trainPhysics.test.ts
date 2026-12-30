@@ -24,7 +24,7 @@ import {
   buyPass,
 } from './economy';
 import { computeStopReport } from './scoring';
-import { calculateFare, LINES, getSpeedLimitAtT } from '../data/routes';
+import { calculateFare, calculatePassengerFare, LINES, getSpeedLimitAtT } from '../data/routes';
 
 test('monorail accelerates under throttle and obeys max speed cap', () => {
   let state = createInitialPhysicsState(0);
@@ -181,6 +181,10 @@ test('scoring computes S grade for accurate comfortable on-time stop', () => {
 test('routes provide valid bilingual stations, fares, and speed limits', () => {
   assert.equal(LINES.line1.stations.length, 6);
   assert.ok(calculateFare('line1', 0, 3) > calculateFare('line1', 0, 1));
+  assert.equal(calculatePassengerFare(0, 0), 0);
+  assert.equal(calculatePassengerFare(0, 1), 30);
+  assert.equal(calculatePassengerFare(0, 3), 50);
+  assert.equal(calculatePassengerFare(4, 1), 50);
   const approachLimit = getSpeedLimitAtT(LINES.line1, LINES.line1.stations[1].t);
   assert.equal(approachLimit, LINES.line1.stations[1].approachSpeedKmh);
 });

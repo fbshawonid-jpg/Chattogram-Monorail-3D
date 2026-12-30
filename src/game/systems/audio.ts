@@ -15,8 +15,11 @@ export class TransitAudioEngine {
   private windFilter: BiquadFilterNode | null = null;
   private masterGain: GainNode | null = null;
   private muted = false;
+  private announcementsMuted = false;
   private unlocked = false;
   private jointPhase = 0;
+  private announceSeq = 0;
+  private announceTimers: number[] = [];
 
   public unlock(): void {
     if (this.unlocked) {
@@ -127,6 +130,54 @@ export class TransitAudioEngine {
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public setAnnouncementsMuted(mute: boolean): void {
+    this.announcementsMuted = mute;
+    if (mute) {
+      this.cancelAnnouncement();
+    }
+  }
+
+  public isAnnouncementsMuted(): boolean {
+    return this.announcementsMuted;
+  }
+
+  private cancelAnnouncement(): void {
+    this.announceSeq++;
+    for (const id of this.announceTimers) {
+      window.clearTimeout(id);
+    }
+    this.announceTimers = [];
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // noop
+      }
+    }
+  }
+
+  public playStationChime(): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [659.25, 880.0]; // Pleasant E5 -> A5 transit chime
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t = now + idx * 0.22;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.48);
+    });
   }
 
   public updateContinuous(params: {
@@ -289,40 +340,70 @@ export class TransitAudioEngine {
   }
 
   public announceStation(englishText: string, banglaText: string, enabled: boolean): void {
-    if (!enabled || this.muted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    if (!enabled || this.muted || this.announcementsMuted) {
       return;
     }
-    try {
-      const synth = window.speechSynthesis;
-      synth.cancel();
+    this.cancelAnnouncement();
+    const mySeq = this.announceSeq;
+    this.playStationChime();
 
-      const voices = typeof synth.getVoices === 'function' ? synth.getVoices() : [];
-      const enVoice = voices.find((v) => /^en(-|_|$)/i.test(v.lang));
-      const bnVoice = voices.find((v) => /^bn(-|_|$)/i.test(v.lang));
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return;
+    }
 
-      const enUtter = new SpeechSynthesisUtterance(englishText);
-      enUtter.lang = enVoice?.lang ?? 'en-US';
-      if (enVoice) enUtter.voice = enVoice;
-      enUtter.rate = 0.96;
-      enUtter.pitch = 1.02;
-      enUtter.volume = 0.72;
-      synth.speak(enUtter);
-
-      if (banglaText && banglaText.trim().length > 0) {
+    const speakBangla = () => {
+      if (this.announceSeq !== mySeq || this.muted || this.announcementsMuted) return;
+      if (!banglaText || banglaText.trim().length === 0) return;
+      try {
+        const synth = window.speechSynthesis;
+        const voices = typeof synth.getVoices === 'function' ? synth.getVoices() : [];
+        const bnVoice = voices.find((v) => /^bn(-|_|$)/i.test(v.lang));
+        if (!bnVoice) {
+          // Gracefully skip speaking Bangla if no bn-BD/bn-IN voice is installed (chime + banner remain visible)
+          return;
+        }
         const bnUtter = new SpeechSynthesisUtterance(banglaText);
-        bnUtter.lang = bnVoice?.lang ?? 'bn-BD';
-        if (bnVoice) bnUtter.voice = bnVoice;
+        bnUtter.lang = bnVoice.lang;
+        bnUtter.voice = bnVoice;
         bnUtter.rate = 0.92;
         bnUtter.pitch = 1.0;
-        bnUtter.volume = 0.75;
+        bnUtter.volume = 0.8;
         synth.speak(bnUtter);
+      } catch {
+        // Ignore speech synthesis errors on unsupported browsers
       }
-    } catch {
-      // Ignore speech synthesis errors on unsupported browsers
-    }
+    };
+
+    const timerId = window.setTimeout(() => {
+      if (this.announceSeq !== mySeq || this.muted || this.announcementsMuted) return;
+      try {
+        const synth = window.speechSynthesis;
+        const voices = typeof synth.getVoices === 'function' ? synth.getVoices() : [];
+        const enVoice = voices.find((v) => /^en-(US|GB)/i.test(v.lang)) ?? voices.find((v) => /^en(-|_|$)/i.test(v.lang));
+        const enUtter = new SpeechSynthesisUtterance(englishText);
+        enUtter.lang = enVoice?.lang ?? 'en-US';
+        if (enVoice) enUtter.voice = enVoice;
+        enUtter.rate = 0.96;
+        enUtter.pitch = 1.02;
+        enUtter.volume = 0.76;
+        enUtter.onend = () => {
+          const pauseId = window.setTimeout(speakBangla, 350);
+          this.announceTimers.push(pauseId);
+        };
+        enUtter.onerror = () => {
+          const pauseId = window.setTimeout(speakBangla, 250);
+          this.announceTimers.push(pauseId);
+        };
+        synth.speak(enUtter);
+      } catch {
+        // Ignore speech synthesis errors on unsupported browsers
+      }
+    }, 380);
+    this.announceTimers.push(timerId);
   }
 
   public dispose(): void {
+    this.cancelAnnouncement();
     try {
       if (this.ctx) {
         void this.ctx.close();

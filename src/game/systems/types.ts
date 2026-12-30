@@ -167,6 +167,35 @@ export interface HudSnapshot {
   exitedCount: number;
   boardedCount: number;
   reduceSpeedWarning: boolean;
+  passengerStage: PassengerStage;
+  passengerScenario: 'waiting' | 'approaching' | null;
+  passengerArrivalCountdownSec: number | null;
+  passengerBoardCountdownSec: number | null;
+  passengerActiveTicket: PassengerTicket | null;
+  passengerTravelDir: 1 | -1;
+}
+
+export type PassengerStage =
+  | 'booking'
+  | 'confirmed'
+  | 'platform_waiting'
+  | 'platform_ready'
+  | 'boarding_countdown'
+  | 'riding'
+  | 'arrived_destination'
+  | 'trip_complete';
+
+export interface PassengerTicket {
+  id: string;
+  lineId: LineId;
+  fromIdx: number;
+  toIdx: number;
+  fromName: string;
+  fromBangla: string;
+  toName: string;
+  toBangla: string;
+  farePaid: number;
+  stops: number;
 }
 
 export const DEFAULT_TOGGLES: FeatureToggles = {
