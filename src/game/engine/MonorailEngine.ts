@@ -44,6 +44,7 @@ import type {
   CameraMode,
   FeatureToggles,
   GameMode,
+  GraphicsQuality,
   HudSnapshot,
   LineId,
   PassengerStage,
@@ -53,11 +54,21 @@ import type {
   WeatherMode,
 } from '../systems/types';
 
+export interface DebugStats {
+  fps: number;
+  calls: number;
+  triangles: number;
+  geometries: number;
+  pixelRatio: number;
+  quality: string;
+}
+
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onStopComplete: (report: StopScoreReport, isFinalStop: boolean) => void;
   onPassengerTapPrompt?: () => void;
   onFpsUpdate?: (fps: number) => void;
+  onDebugUpdate?: (stats: DebugStats) => void;
 }
 
 const WEATHER_PRESETS: Record<
@@ -308,6 +319,13 @@ export class MonorailEngine {
   private lastHudEmit = 0;
   private fpsFrames = 0;
   private fpsAccumSec = 0;
+  private lastRenderTime = 0;
+  private smoothedFps = 60;
+  private autoDpr: number;
+  private autoLowSec = 0;
+  private autoHighSec = 0;
+  private autoCooldownSec = 2.0;
+  private activeQuality: Exclude<GraphicsQuality, 'auto'> = 'high';
 
   // Boarding / alighting animated 3D passengers & live count
   private passengerCount = 18;
@@ -381,9 +399,13 @@ export class MonorailEngine {
       /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
       (typeof window.matchMedia === 'function' &&
         window.matchMedia('(pointer: coarse)').matches);
+    this.autoDpr = this.isMobileDevice
+      ? Math.min(window.devicePixelRatio || 1, 1.1)
+      : Math.min(window.devicePixelRatio || 1, 1.25);
+    this.activeQuality = this.resolveInitialQuality(this.toggles.graphicsQuality);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && this.activeQuality !== 'low',
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -391,7 +413,8 @@ export class MonorailEngine {
     this.renderer.toneMappingExposure = 1.12;
     this.lastPixelRatio = this.getTargetPixelRatio();
     this.renderer.setPixelRatio(this.lastPixelRatio);
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.toggles.dynamicShadows;
+    this.renderer.shadowMap.enabled =
+      !this.isSoftwareGl && this.toggles.dynamicShadows && this.activeQuality !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(container.clientWidth || 1280, container.clientHeight || 720);
     this.renderer.domElement.style.touchAction = 'none';
@@ -605,24 +628,18 @@ export class MonorailEngine {
     ];
 
     for (const spec of aiInitialSpecs) {
-      const aiRig = buildMonorailRig(inboundLivery, {
-        lineCode: line.code,
-        destination: line.stations[0]?.name ?? 'Terminus',
-        lineHex: line.colorHex,
-        stations: line.stations,
-      });
-      // Strip per-pixel SpotLights & PointLights on AI trains to keep 60 FPS GPU cost minimal; emissive headlight lenses stay glowing ON
+      const aiRig = buildMonorailRig(
+        inboundLivery,
+        {
+          lineCode: line.code,
+          destination: line.stations[0]?.name ?? 'Terminus',
+          lineHex: line.colorHex,
+          stations: line.stations,
+        },
+        { isAi: true }
+      );
       aiRig.cockpitGroup.visible = false;
       for (const car of aiRig.cars) {
-        const lightsToRemove: THREE.Object3D[] = [];
-        car.traverse((obj) => {
-          if (obj instanceof THREE.SpotLight || obj instanceof THREE.PointLight) {
-            lightsToRemove.push(obj);
-          }
-        });
-        for (const l of lightsToRemove) {
-          l.parent?.remove(l);
-        }
         this.scene.add(car);
       }
       for (const b of aiRig.bellows) this.scene.add(b);
@@ -637,6 +654,8 @@ export class MonorailEngine {
         ...spec,
       });
     }
+
+    this.applyGraphicsProfile();
 
     // Populate properly seated bench passengers & center-aisle standing passengers inside Car 1
     this.ambientCabinPassengers = [];
@@ -1337,13 +1356,72 @@ export class MonorailEngine {
   }
 
   public setToggles(toggles: FeatureToggles): void {
+    const gfxChanged = toggles.graphicsQuality !== this.toggles.graphicsQuality;
     this.toggles = toggles;
     this.world?.setStopMarkersVisible(toggles.stoppingZoneMarker);
-    if (!this.isSoftwareGl) {
-      this.renderer.shadowMap.enabled = toggles.dynamicShadows;
+    if (gfxChanged) {
+      this.activeQuality = this.resolveInitialQuality(toggles.graphicsQuality);
+      this.autoLowSec = 0;
+      this.autoHighSec = 0;
+      this.autoCooldownSec = 1.5;
     }
-    this.syncBloomParams();
+    this.applyGraphicsProfile();
     this.emitHud(true);
+  }
+
+  private resolveInitialQuality(q: GraphicsQuality): Exclude<GraphicsQuality, 'auto'> {
+    if (q !== 'auto') return q;
+    if (this.isSoftwareGl) return 'low';
+    return this.isMobileDevice ? 'medium' : 'high';
+  }
+
+  private applyGraphicsProfile(): void {
+    const q = this.activeQuality;
+    const allowShadows =
+      !this.isSoftwareGl &&
+      this.toggles.dynamicShadows &&
+      (q === 'high' || (q === 'medium' && !this.isMobileDevice));
+    this.renderer.shadowMap.enabled = allowShadows;
+    this.sunLight.castShadow = allowShadows;
+    const nextShadowSize = q === 'high' ? 1024 : 512;
+    if (this.sunLight.shadow.mapSize.x !== nextShadowSize) {
+      this.sunLight.shadow.mapSize.set(nextShadowSize, nextShadowSize);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
+
+    if (this.world) {
+      if (q === 'low') {
+        this.world.setGraphicsConfig({
+          cloudCount: 18,
+          commuterScale: 0.45,
+          maxNpcDist: 85,
+          maxPsdDist: 100,
+          maxNpcsPerStation: 2,
+        });
+      } else if (q === 'medium') {
+        this.world.setGraphicsConfig({
+          cloudCount: 30,
+          commuterScale: 0.75,
+          maxNpcDist: 130,
+          maxPsdDist: 155,
+          maxNpcsPerStation: 4,
+        });
+      } else {
+        this.world.setGraphicsConfig({
+          cloudCount: 48,
+          commuterScale: 1.0,
+          maxNpcDist: 190,
+          maxPsdDist: 210,
+          maxNpcsPerStation: 6,
+        });
+      }
+    }
+
+    this.syncBloomParams();
+    this.resize();
   }
 
   public setPassengerTapped(tapped: boolean): void {
@@ -1419,14 +1497,26 @@ export class MonorailEngine {
 
   private getTargetPixelRatio(): number {
     if (this.isSoftwareGl) return 1;
+    const devDpr = window.devicePixelRatio || 1;
+    if (this.toggles.graphicsQuality === 'low') return 1;
+    if (this.toggles.graphicsQuality === 'medium') return Math.min(devDpr, 1.25);
+    if (this.toggles.graphicsQuality === 'high') {
+      return Math.min(devDpr, this.isMobileDevice ? 1.25 : 1.5);
+    }
+    // Auto mode dynamically adjusts between 0.75 and cap based on smoothed FPS
     const cap = this.isMobileDevice ? 1.25 : 1.5;
-    return Math.min(window.devicePixelRatio || 1, cap);
+    return Math.max(0.75, Math.min(devDpr, Math.min(cap, this.autoDpr)));
   }
 
   private syncBloomParams(): void {
     if (!this.bloomPass) return;
     const b = WEATHER_PRESETS[this.weather].bloom;
-    this.bloomPass.strength = this.toggles.bloom && !this.isSoftwareGl ? b.strength : 0;
+    const bloomAllowed =
+      this.toggles.bloom &&
+      !this.isSoftwareGl &&
+      this.activeQuality !== 'low' &&
+      !(this.activeQuality === 'medium' && this.weather === 'afternoon');
+    this.bloomPass.strength = bloomAllowed ? b.strength : 0;
     this.bloomPass.radius = b.radius;
     this.bloomPass.threshold = b.threshold;
   }
@@ -1435,6 +1525,7 @@ export class MonorailEngine {
     return (
       !this.isSoftwareGl &&
       this.toggles.bloom &&
+      this.activeQuality !== 'low' &&
       this.composer !== null &&
       this.bloomPass !== null &&
       this.bloomPass.strength > 0.001
@@ -1916,7 +2007,13 @@ export class MonorailEngine {
       const titleDist = 140 + ((this.elapsed * 14) % (this.world.totalLengthM - 280));
       this.positionTrainOnSpline(titleDist);
       this.stepAiTrains(dt);
-      this.world.updateWorld(dt, this.elapsed, WEATHER_PRESETS[this.weather].isRain, this.rig.cars[0].position);
+      this.world.updateWorld(
+        dt,
+        this.elapsed,
+        WEATHER_PRESETS[this.weather].isRain,
+        this.rig.cars[0].position,
+        this.camera.position
+      );
       this.updateCamera(dt);
       this.audio.updateContinuous({
         speedKmh: 0,
@@ -1972,7 +2069,13 @@ export class MonorailEngine {
         this.stepAiTrains(dt);
         this.sunLight.position.set(lp.x + 120, 180, lp.z + 90);
         this.sunLight.target.position.set(lp.x, 0, lp.z);
-        this.world.updateWorld(dt, this.elapsed, WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects, lp);
+        this.world.updateWorld(
+          dt,
+          this.elapsed,
+          WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects,
+          lp,
+          this.camera.position
+        );
         this.updateCamera(dt);
         this.audio.updateContinuous({
           speedKmh: 0,
@@ -2049,7 +2152,13 @@ export class MonorailEngine {
         const lp = this.rig.cars[0].position;
         this.sunLight.position.set(lp.x + 120, 180, lp.z + 90);
         this.sunLight.target.position.set(lp.x, 0, lp.z);
-        this.world.updateWorld(dt, this.elapsed, WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects, lp);
+        this.world.updateWorld(
+          dt,
+          this.elapsed,
+          WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects,
+          lp,
+          this.camera.position
+        );
         this.updateCamera(dt);
         this.audio.updateContinuous({
           speedKmh: mpsToKmh(this.physics.speedMps),
@@ -2099,7 +2208,13 @@ export class MonorailEngine {
         this.stepAiTrains(dt);
         this.sunLight.position.set(lp.x + 120, 180, lp.z + 90);
         this.sunLight.target.position.set(lp.x, 0, lp.z);
-        this.world.updateWorld(dt, this.elapsed, WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects, lp);
+        this.world.updateWorld(
+          dt,
+          this.elapsed,
+          WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects,
+          lp,
+          this.camera.position
+        );
         this.updateCamera(dt);
         this.emitHud(false);
         return;
@@ -2264,7 +2379,13 @@ export class MonorailEngine {
         const lp = this.rig.cars[0].position;
         this.sunLight.position.set(lp.x + 120, 180, lp.z + 90);
         this.sunLight.target.position.set(lp.x, 0, lp.z);
-        this.world.updateWorld(dt, this.elapsed, WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects, lp);
+        this.world.updateWorld(
+          dt,
+          this.elapsed,
+          WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects,
+          lp,
+          this.camera.position
+        );
         this.updateCamera(dt);
         this.audio.updateContinuous({
           speedKmh: mpsToKmh(this.physics.speedMps),
@@ -2413,7 +2534,13 @@ export class MonorailEngine {
     this.sunLight.position.set(lp.x + 120, 180, lp.z + 90);
     this.sunLight.target.position.set(lp.x, 0, lp.z);
 
-    this.world.updateWorld(dt, this.elapsed, WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects, lp);
+    this.world.updateWorld(
+      dt,
+      this.elapsed,
+      WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects,
+      lp,
+      this.camera.position
+    );
     this.updateCamera(dt);
 
     this.audio.updateContinuous({
@@ -2452,17 +2579,74 @@ export class MonorailEngine {
   private tick = (): void => {
     if (this.disposed) return;
     const now = performance.now();
-    const rawDt = (now - this.lastTime) / 1000;
+
+    // Cap rendering at ~60 FPS on high-refresh displays (15.5ms keeps 60Hz monitors smooth without skipping)
+    if (!this.isSoftwareGl && this.lastRenderTime > 0 && now - this.lastRenderTime < 15.5) {
+      this.frameId = requestAnimationFrame(this.tick);
+      return;
+    }
+
+    const rawDt = (now - (this.lastRenderTime || this.lastTime)) / 1000;
+    this.lastRenderTime = now;
     this.lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
     this.elapsed += dt;
 
-    // Rolling FPS meter updated every ~0.5s via direct callback (zero React re-renders)
+    // Rolling FPS, Auto DPR hysteresis & ?debug=1 stats meter (zero React re-renders)
     this.fpsFrames++;
     this.fpsAccumSec += rawDt;
     if (this.fpsAccumSec >= 0.5) {
+      const sampleSec = this.fpsAccumSec;
+      const fps = Math.round(this.fpsFrames / sampleSec);
+      this.smoothedFps = this.smoothedFps * 0.65 + fps * 0.35;
+
+      // Auto Graphics quality dynamic pixel ratio scaling with hysteresis & cooldown
+      if (this.toggles.graphicsQuality === 'auto' && !this.isSoftwareGl && this.phase === 'playing') {
+        if (this.autoCooldownSec > 0) {
+          this.autoCooldownSec = Math.max(0, this.autoCooldownSec - sampleSec);
+        } else {
+          const cap = this.isMobileDevice ? 1.25 : 1.5;
+          if (this.smoothedFps < 45) {
+            this.autoLowSec += sampleSec;
+            this.autoHighSec = 0;
+            if (this.autoLowSec >= 2.5 && this.autoDpr > 0.76) {
+              this.autoDpr = Math.max(0.75, Math.round((this.autoDpr - 0.15) * 100) / 100);
+              this.autoLowSec = 0;
+              this.autoCooldownSec = 3.5;
+              this.resize();
+            }
+          } else if (this.smoothedFps >= 54) {
+            this.autoHighSec += sampleSec;
+            this.autoLowSec = 0;
+            if (this.autoHighSec >= 5.0 && this.autoDpr < cap - 0.02) {
+              this.autoDpr = Math.min(cap, Math.round((this.autoDpr + 0.1) * 100) / 100);
+              this.autoHighSec = 0;
+              this.autoCooldownSec = 5.0;
+              this.resize();
+            }
+          } else {
+            this.autoLowSec = Math.max(0, this.autoLowSec - sampleSec * 0.5);
+            this.autoHighSec = Math.max(0, this.autoHighSec - sampleSec * 0.5);
+          }
+        }
+      }
+
       if (this.callbacks.onFpsUpdate) {
-        this.callbacks.onFpsUpdate(Math.round(this.fpsFrames / this.fpsAccumSec));
+        this.callbacks.onFpsUpdate(fps);
+      }
+      if (this.callbacks.onDebugUpdate) {
+        const info = this.renderer.info;
+        this.callbacks.onDebugUpdate({
+          fps,
+          calls: info.render.calls,
+          triangles: info.render.triangles,
+          geometries: info.memory.geometries,
+          pixelRatio: this.lastPixelRatio,
+          quality:
+            this.toggles.graphicsQuality === 'auto'
+              ? `auto(${this.activeQuality})`
+              : this.toggles.graphicsQuality,
+        });
       }
       this.fpsFrames = 0;
       this.fpsAccumSec = 0;

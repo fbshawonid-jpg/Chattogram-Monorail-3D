@@ -12,6 +12,8 @@ export type TicketType = 'single' | 'day' | 'monthly';
 
 export type DoorState = 'closed' | 'opening' | 'open' | 'closing';
 
+export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
+
 export interface StationDef {
   id: string;
   name: string;
@@ -63,6 +65,7 @@ export interface FeatureToggles {
   rainWeatherEffects: boolean;
   bloom: boolean;
   cameraShake: boolean;
+  graphicsQuality: GraphicsQuality;
 }
 
 export interface TrainLivery {
@@ -214,4 +217,5 @@ export const DEFAULT_TOGGLES: FeatureToggles = {
   rainWeatherEffects: true,
   bloom: true,
   cameraShake: false,
+  graphicsQuality: 'auto',
 };

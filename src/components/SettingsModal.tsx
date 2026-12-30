@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import type { CameraMode, FeatureToggles, WeatherMode } from '../game/systems/types';
+import type { CameraMode, FeatureToggles, GraphicsQuality, WeatherMode } from '../game/systems/types';
 
 interface SettingsModalProps {
   toggles: FeatureToggles;
@@ -11,7 +11,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-const TOGGLE_LIST: { key: keyof FeatureToggles; label: string; desc: string }[] = [
+const TOGGLE_LIST: { key: Exclude<keyof FeatureToggles, 'graphicsQuality'>; label: string; desc: string }[] = [
   { key: 'stoppingZoneMarker', label: 'Stopping Zone Marker', desc: 'Shows teal alignment marker on platform' },
   { key: 'brakingDistanceIndicator', label: 'Braking Distance Indicator', desc: 'Live ±m offset readout approaching stop' },
   { key: 'speedLimitHud', label: 'Speed Limit Warning HUD', desc: 'Displays approach & curve limits' },
@@ -25,6 +25,13 @@ const TOGGLE_LIST: { key: keyof FeatureToggles; label: string; desc: string }[] 
   { key: 'cameraShake', label: 'Camera shake', desc: 'Gentle slow cabin motion while moving at speed' },
 ];
 
+const GRAPHICS_OPTIONS: { id: GraphicsQuality; label: string; hint: string }[] = [
+  { id: 'auto', label: 'Auto', hint: 'Adapts resolution to hold smooth FPS' },
+  { id: 'low', label: 'Low', hint: 'DPR 1, no shadows, fewer people & clouds' },
+  { id: 'medium', label: 'Medium', hint: 'Balanced resolution, shadows & crowd' },
+  { id: 'high', label: 'High', hint: 'Full detail, shadows & weather bloom' },
+];
+
 export function SettingsModal({
   toggles,
   weather,
@@ -34,6 +41,9 @@ export function SettingsModal({
   onSetCamera,
   onClose,
 }: SettingsModalProps) {
+  const activeGfxHint =
+    GRAPHICS_OPTIONS.find((g) => g.id === toggles.graphicsQuality)?.hint ?? '';
+
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-4"
@@ -55,6 +65,31 @@ export function SettingsModal({
         </div>
 
         <div className="overflow-y-auto modal-scroll p-5 flex flex-col gap-5">
+          {/* Graphics Quality */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-semibold text-[#c5d7dd]">Graphics</span>
+              <span className="text-[11px] text-[#8db2be]">{activeGfxHint}</span>
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {GRAPHICS_OPTIONS.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  data-testid={`gfx-${g.id}`}
+                  onClick={() => onUpdateToggle('graphicsQuality', g.id)}
+                  className={`py-2 rounded-lg text-xs font-semibold cursor-pointer ${
+                    toggles.graphicsQuality === g.id
+                      ? 'bg-[#0E7C7B] text-white'
+                      : 'bg-white/8 hover:bg-white/14 text-[#d1e0e5]'
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Weather / Time Cycle */}
           <div>
             <div className="text-xs font-semibold text-[#c5d7dd] mb-2">Lighting & Weather</div>

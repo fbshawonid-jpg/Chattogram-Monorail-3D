@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { TrainLivery } from '../systems/types';
+import { mergeStaticGroup } from '../utils/mergeStatic';
 import {
   createCabinLedStripTexture,
   createCockpitDashboardTexture,
@@ -264,8 +265,10 @@ function buildCurvedWindshieldGeometry(
  */
 export function buildMonorailRig(
   initialLivery: TrainLivery,
-  routeMeta?: { lineCode: string; destination: string; lineHex: string; stations: { name: string }[] }
+  routeMeta?: { lineCode: string; destination: string; lineHex: string; stations: { name: string }[] },
+  options?: { isAi?: boolean }
 ): MonorailRig {
+  const isAi = Boolean(options?.isAi);
   const hw = CAR_WIDTH / 2;
   const wallT = 0.14;
   const disposables: { dispose: () => void }[] = [];
@@ -490,6 +493,9 @@ export function buildMonorailRig(
     const pane = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.98, lw - 0.2), doorGlassMat);
     pane.position.set(0, 0.38, 0);
     g.add(pane);
+    g.userData.dynamic = true;
+    const mergedDoorGeos = mergeStaticGroup(g);
+    disposables.push(...mergedDoorGeos);
     return g;
   };
 
@@ -640,8 +646,11 @@ export function buildMonorailRig(
       lamp.position.set(lx, ly + 0.03, lz + dir * 0.034);
       lamp.rotation.y = side * dir * -0.48;
       lamp.rotation.z = side * -0.18;
+      if (isFront) {
+        lamp.userData.dynamic = true;
+        headlightMeshes.push(lamp);
+      }
       g.add(lamp);
-      if (isFront) headlightMeshes.push(lamp);
 
       // Lower aerodynamic straddle cowling skirt hugging the concrete guideway beam
       const cowl = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.2, 2.0), bodyMat);
@@ -673,10 +682,11 @@ export function buildMonorailRig(
     coupler.position.set(0, 1.02, dir * (noseLen - 0.22));
     g.add(coupler);
 
-    if (isFront) {
+    if (isFront && !isAi) {
       const spot = new THREE.SpotLight(0xfff4d4, 3.8, 115, Math.PI / 6.2, 0.45, 1.3);
       spot.position.set(0, 1.62, -2.85);
       spot.target.position.set(0, -1.6, -48);
+      spot.userData.dynamic = true;
       g.add(spot);
       g.add(spot.target);
       headlightSpots.push(spot);
@@ -910,6 +920,13 @@ export function buildMonorailRig(
       car.add(tail);
     }
 
+    // Merge static geometry per car (skipping dynamic doors, headlights, lights)
+    if (i === 0) {
+      disposables.push(...mergeStaticGroup(car0OuterGroup));
+    } else {
+      disposables.push(...mergeStaticGroup(car));
+    }
+
     cars.push(car);
 
     if (i < 3) {
@@ -987,12 +1004,19 @@ export function buildMonorailRig(
     canvas: cockpitDashCanvas,
     ctx: cockpitDashCtx,
     texture: cockpitDashTexture,
-  } = createCockpitDashboardTexture();
+  } = isAi
+    ? {
+        canvas: document.createElement('canvas'),
+        ctx: document.createElement('canvas').getContext('2d')!,
+        texture: new THREE.CanvasTexture(document.createElement('canvas')),
+      }
+    : createCockpitDashboardTexture();
   disposables.push(cockpitDashTexture);
 
   // Hidden/stubbed 3D lever ref kept aligned with input so rig interface remains clean
   const cockpitLever = new THREE.Group();
   cockpitLever.visible = false;
+  cockpitLever.userData.dynamic = true;
   cockpitGroup.add(cockpitLever);
 
   // Swept windshield A-pillars framing the wide panoramic Chattogram skyline view INSIDE frustum
@@ -1129,6 +1153,7 @@ export function buildMonorailRig(
   // Animated Windshield Wiper
   const wiperGroup = new THREE.Group();
   wiperGroup.position.set(0.16, -0.34, -1.24);
+  wiperGroup.userData.dynamic = true;
   const wiperArm = new THREE.Mesh(
     new THREE.BoxGeometry(0.014, 0.56, 0.014),
     bulkheadTrimMat
@@ -1137,9 +1162,13 @@ export function buildMonorailRig(
   wiperGroup.add(wiperArm);
   cockpitGroup.add(wiperGroup);
 
+  cockpitGroup.userData.dynamic = true;
   cockpitGroup.position.set(0, 2.72, -5.05);
   cockpitGroup.visible = false;
-  cars[0].add(cockpitGroup);
+  if (!isAi) {
+    disposables.push(...mergeStaticGroup(cockpitGroup));
+    cars[0].add(cockpitGroup);
+  }
 
   const applyLivery = (livery: TrainLivery) => {
     bodyMat.color.set(livery.bodyHex);

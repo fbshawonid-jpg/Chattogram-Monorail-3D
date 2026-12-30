@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { LineDef, StationDef } from '../systems/types';
+import { mergeColoredParts, mergeStaticGroup } from '../utils/mergeStatic';
 import {
   createBuildingFacadeTexture,
   createCanopyPanelTexture,
@@ -49,54 +50,38 @@ export interface CommuterFigure {
   rightLeg: THREE.Group;
 }
 
-// Shared zero-leak geometry & material caches for all commuter figures
+// Shared zero-leak geometry & material caches for simplified commuter figures
 interface CommuterSharedCache {
-  torso: THREE.CapsuleGeometry;
+  vertexMat: THREE.MeshLambertMaterial;
+  torso: THREE.CylinderGeometry;
   waist: THREE.CylinderGeometry;
-  neck: THREE.CylinderGeometry;
   head: THREE.SphereGeometry;
   hair: THREE.SphereGeometry;
-  sleeve: THREE.CapsuleGeometry;
-  forearm: THREE.CapsuleGeometry;
-  thigh: THREE.CylinderGeometry;
-  shin: THREE.CylinderGeometry;
+  arm: THREE.CapsuleGeometry;
   leg: THREE.CylinderGeometry;
-  shoe: THREE.CapsuleGeometry;
-  hairMat: THREE.MeshLambertMaterial;
-  shoeMat: THREE.MeshLambertMaterial;
-  colorMats: Map<number, THREE.MeshLambertMaterial>;
+  standingParts: Map<string, { body: THREE.BufferGeometry; arm: THREE.BufferGeometry; leg: THREE.BufferGeometry }>;
 }
 let _commuterCache: CommuterSharedCache | null = null;
 function getCommuterCache(): CommuterSharedCache {
   if (_commuterCache) return _commuterCache;
   _commuterCache = {
-    torso: new THREE.CapsuleGeometry(0.175, 0.34, 4, 8),
-    waist: new THREE.CylinderGeometry(0.18, 0.165, 0.16, 8),
-    neck: new THREE.CylinderGeometry(0.055, 0.068, 0.1, 6),
-    head: new THREE.SphereGeometry(0.138, 10, 8),
-    hair: new THREE.SphereGeometry(0.145, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
-    sleeve: new THREE.CapsuleGeometry(0.056, 0.18, 3, 6),
-    forearm: new THREE.CapsuleGeometry(0.044, 0.2, 3, 6),
-    thigh: new THREE.CylinderGeometry(0.074, 0.064, 0.42, 7),
-    shin: new THREE.CylinderGeometry(0.062, 0.052, 0.42, 7),
-    leg: new THREE.CylinderGeometry(0.072, 0.058, 0.72, 7),
-    shoe: new THREE.CapsuleGeometry(0.051, 0.12, 3, 6),
-    hairMat: new THREE.MeshLambertMaterial({ color: 0x1b1a1c }),
-    shoeMat: new THREE.MeshLambertMaterial({ color: 0x181c20 }),
-    colorMats: new Map(),
+    vertexMat: new THREE.MeshLambertMaterial({ vertexColors: true }),
+    torso: new THREE.CylinderGeometry(0.18, 0.168, 0.5, 8),
+    waist: new THREE.CylinderGeometry(0.16, 0.155, 0.16, 8),
+    head: new THREE.SphereGeometry(0.138, 7, 6),
+    hair: new THREE.SphereGeometry(0.145, 7, 5, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    arm: new THREE.CapsuleGeometry(0.052, 0.36, 2, 5),
+    leg: new THREE.CylinderGeometry(0.072, 0.056, 0.78, 6),
+    standingParts: new Map(),
   };
   return _commuterCache;
 }
-function getCommuterMat(hex: number): THREE.MeshLambertMaterial {
-  const cache = getCommuterCache();
-  let mat = cache.colorMats.get(hex);
-  if (!mat) {
-    mat = new THREE.MeshLambertMaterial({ color: hex });
-    cache.colorMats.set(hex, mat);
-  }
-  return mat;
-}
 
+/**
+ * Simplified articulated commuter figure: 5 merged vertex-colored meshes
+ * (body, leftArm, rightArm, leftLeg, rightLeg) instead of 13–15 separate meshes,
+ * cached per color combination for minimal GPU geometries & draw calls.
+ */
 export function createCommuterFigure(
   shirtHex: number,
   pantsHex = 0x26313a,
@@ -104,95 +89,111 @@ export function createCommuterFigure(
   seated = false
 ): CommuterFigure {
   const c = getCommuterCache();
+  const key = `${shirtHex}|${pantsHex}|${skinHex}|${seated ? 1 : 0}`;
+  let cached = c.standingParts.get(key);
+  if (!cached) {
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    const p = new THREE.Vector3();
+    const s = new THREE.Vector3();
+    const mk = (x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
+      e.set(rx, ry, rz);
+      q.setFromEuler(e);
+      p.set(x, y, z);
+      s.set(sx, sy, sz);
+      return m.clone().compose(p, q, s);
+    };
+
+    const neckGeo = new THREE.CylinderGeometry(0.055, 0.068, 0.1, 5);
+    const sleeveGeo = new THREE.CapsuleGeometry(0.055, 0.18, 2, 5);
+    const forearmGeo = new THREE.CapsuleGeometry(0.043, 0.19, 2, 5);
+    const shoeGeo = new THREE.BoxGeometry(0.1, 0.08, 0.2);
+
+    const bodyGeo = mergeColoredParts([
+      { geo: c.torso, color: shirtHex, matrix: mk(0, 1.18, 0, 0, 0, 0, 1.15, 1.0, 0.72) },
+      { geo: c.waist, color: pantsHex, matrix: mk(0, 0.85, 0, 0, 0, 0, 1.05, 1.0, 0.68) },
+      { geo: neckGeo, color: skinHex, matrix: mk(0, 1.47, 0) },
+      { geo: c.head, color: skinHex, matrix: mk(0, 1.63, 0, 0, 0, 0, 0.95, 1.06, 0.98) },
+      { geo: c.hair, color: 0x1b1a1c, matrix: mk(0, 1.652, -0.012, 0, 0, 0, 0.97, 1.06, 1.0) },
+    ]);
+
+    const armGeo = mergeColoredParts([
+      { geo: sleeveGeo, color: shirtHex, matrix: mk(0, -0.12, 0) },
+      { geo: forearmGeo, color: skinHex, matrix: mk(0, -0.34, 0) },
+    ]);
+
+    let legGeo: THREE.BufferGeometry;
+    if (seated) {
+      const thighGeo = new THREE.CylinderGeometry(0.072, 0.062, 0.42, 6);
+      const shinGeo = new THREE.CylinderGeometry(0.06, 0.05, 0.42, 6);
+      legGeo = mergeColoredParts([
+        { geo: thighGeo, color: pantsHex, matrix: mk(0, 0.04, 0.2, Math.PI / 2, 0, 0) },
+        { geo: shinGeo, color: pantsHex, matrix: mk(0, -0.17, 0.39) },
+        { geo: shoeGeo, color: 0x181c20, matrix: mk(0, -0.41, 0.44) },
+      ]);
+      thighGeo.dispose();
+      shinGeo.dispose();
+    } else {
+      legGeo = mergeColoredParts([
+        { geo: c.leg, color: pantsHex, matrix: mk(0, -0.38, 0) },
+        { geo: shoeGeo, color: 0x181c20, matrix: mk(0, -0.78, 0.045) },
+      ]);
+    }
+
+    neckGeo.dispose();
+    sleeveGeo.dispose();
+    forearmGeo.dispose();
+    shoeGeo.dispose();
+
+    cached = { body: bodyGeo, arm: armGeo, leg: legGeo };
+    c.standingParts.set(key, cached);
+  }
+
   const root = new THREE.Group();
+  root.userData.dynamic = true;
   const body = new THREE.Group();
+  body.position.y = seated ? -0.78 : 0;
   root.add(body);
 
-  const skinMat = getCommuterMat(skinHex);
-  const shirtMat = getCommuterMat(shirtHex);
-  const pantsMat = getCommuterMat(pantsHex);
+  const bodyMesh = new THREE.Mesh(cached.body, c.vertexMat);
+  body.add(bodyMesh);
 
-  const hipOffsetY = seated ? -0.78 : 0;
-  body.position.y = hipOffsetY;
+  const leftArm = new THREE.Group();
+  leftArm.position.set(-0.215, 1.38, 0);
+  leftArm.add(new THREE.Mesh(cached.arm, c.vertexMat));
+  if (seated) {
+    leftArm.rotation.x = -0.52;
+    leftArm.rotation.z = -0.08;
+  }
+  body.add(leftArm);
 
-  const torso = new THREE.Mesh(c.torso, shirtMat);
-  torso.scale.set(1.16, 1.0, 0.72);
-  torso.position.y = 1.15;
-  body.add(torso);
+  const rightArm = new THREE.Group();
+  rightArm.position.set(0.215, 1.38, 0);
+  rightArm.add(new THREE.Mesh(cached.arm, c.vertexMat));
+  if (seated) {
+    rightArm.rotation.x = -0.52;
+    rightArm.rotation.z = 0.08;
+  }
+  body.add(rightArm);
 
-  const waist = new THREE.Mesh(c.waist, pantsMat);
-  waist.scale.set(1.08, 1.0, 0.74);
-  waist.position.y = 0.87;
-  body.add(waist);
+  const leftLeg = new THREE.Group();
+  leftLeg.position.set(-0.098, 0.82, 0);
+  leftLeg.add(new THREE.Mesh(cached.leg, c.vertexMat));
+  body.add(leftLeg);
 
-  const neck = new THREE.Mesh(c.neck, skinMat);
-  neck.position.y = 1.47;
-  body.add(neck);
-
-  const head = new THREE.Mesh(c.head, skinMat);
-  head.scale.set(0.95, 1.06, 0.98);
-  head.position.y = 1.63;
-  body.add(head);
-
-  const hair = new THREE.Mesh(c.hair, c.hairMat);
-  hair.scale.set(0.97, 1.06, 1.0);
-  hair.position.set(0, 1.652, -0.012);
-  body.add(hair);
-
-  const makeArm = (side: -1 | 1): THREE.Group => {
-    const g = new THREE.Group();
-    g.position.set(side * 0.245, 1.38, 0);
-    const sleeve = new THREE.Mesh(c.sleeve, shirtMat);
-    sleeve.position.y = -0.12;
-    g.add(sleeve);
-    const forearm = new THREE.Mesh(c.forearm, skinMat);
-    forearm.position.y = -0.34;
-    g.add(forearm);
-    if (seated) {
-      g.rotation.x = -0.52;
-      g.rotation.z = side * 0.08;
-    }
-    body.add(g);
-    return g;
-  };
-  const leftArm = makeArm(-1);
-  const rightArm = makeArm(1);
-
-  const makeLeg = (side: -1 | 1): THREE.Group => {
-    const g = new THREE.Group();
-    g.position.set(side * 0.098, 0.82, 0);
-    if (seated) {
-      const thigh = new THREE.Mesh(c.thigh, pantsMat);
-      thigh.rotation.x = Math.PI / 2;
-      thigh.position.set(0, 0.04, 0.2);
-      g.add(thigh);
-      const shin = new THREE.Mesh(c.shin, pantsMat);
-      shin.position.set(0, -0.17, 0.39);
-      g.add(shin);
-      const shoe = new THREE.Mesh(c.shoe, c.shoeMat);
-      shoe.rotation.x = Math.PI / 2;
-      shoe.position.set(0, -0.41, 0.44);
-      g.add(shoe);
-    } else {
-      const leg = new THREE.Mesh(c.leg, pantsMat);
-      leg.position.y = -0.36;
-      g.add(leg);
-      const shoe = new THREE.Mesh(c.shoe, c.shoeMat);
-      shoe.rotation.x = Math.PI / 2;
-      shoe.position.set(0, -0.76, 0.045);
-      g.add(shoe);
-    }
-    body.add(g);
-    return g;
-  };
-  const leftLeg = makeLeg(-1);
-  const rightLeg = makeLeg(1);
+  const rightLeg = new THREE.Group();
+  rightLeg.position.set(0.098, 0.82, 0);
+  rightLeg.add(new THREE.Mesh(cached.leg, c.vertexMat));
+  body.add(rightLeg);
 
   return { root, body, leftArm, rightArm, leftLeg, rightLeg };
 }
 
 export interface WalkingPlatformNpc {
   figure: CommuterFigure;
+  stationIdx: number;
+  npcIdx: number;
   x: number;
   baseZ: number;
   range: number;
@@ -204,7 +205,10 @@ export interface WalkingPlatformNpc {
 export interface StationInstance {
   def: StationDef;
   distanceM: number;
+  worldPos: THREE.Vector3;
   group: THREE.Group;
+  psdGroup: THREE.Group;
+  npcGroup: THREE.Group;
   psdDoors: { left: THREE.Group; right: THREE.Group; closedOffset: number }[];
   inboundPsdDoors: { left: THREE.Group; right: THREE.Group; closedOffset: number }[];
   stopMarker: THREE.Mesh;
@@ -225,6 +229,14 @@ export interface RiverBoat {
   range: number;
 }
 
+export interface WorldGraphicsConfig {
+  cloudCount: number;
+  commuterScale: number;
+  maxNpcDist: number;
+  maxPsdDist: number;
+  maxNpcsPerStation: number;
+}
+
 export interface ChattogramWorld {
   root: THREE.Group;
   curve: THREE.CatmullRomCurve3;
@@ -243,7 +255,14 @@ export interface ChattogramWorld {
   setInboundDoorProgressForStation: (stationIdx: number, progress: number) => void;
   setStopMarkersVisible: (visible: boolean) => void;
   setNightMode: (isNight: boolean) => void;
-  updateWorld: (dt: number, elapsed: number, isRaining: boolean, rainCenter: THREE.Vector3) => void;
+  setGraphicsConfig: (cfg: WorldGraphicsConfig) => void;
+  updateWorld: (
+    dt: number,
+    elapsed: number,
+    isRaining: boolean,
+    rainCenter: THREE.Vector3,
+    cameraPos?: THREE.Vector3
+  ) => void;
   dispose: () => void;
 }
 
@@ -850,15 +869,18 @@ export function buildChattogramWorld(
   const stPsdGlassMatrices: THREE.Matrix4[] = [];
   const stPsdStainlessMatrices: THREE.Matrix4[] = [];
   const stPsdFrameMatrices: THREE.Matrix4[] = [];
+  const waiterEntries: { stationIdx: number; slotInStation: number; matrix: THREE.Matrix4; shirt: number; pants: number; skin: number }[] = [];
 
   const _mLocal = new THREE.Matrix4();
   const _mStation = new THREE.Matrix4();
   const _mStair = new THREE.Matrix4();
+  const _mSeg = new THREE.Matrix4();
   const _tmpDummy = new THREE.Object3D();
   const _tmpQ = new THREE.Quaternion();
   const _tmpE = new THREE.Euler();
   const _tmpPos = new THREE.Vector3();
   const _tmpScale = new THREE.Vector3();
+  const _tmpColor = new THREE.Color();
   const pushWorldMatrix = (
     list: THREE.Matrix4[],
     parentM: THREE.Matrix4,
@@ -1069,14 +1091,14 @@ export function buildChattogramWorld(
       _tmpQ.setFromEuler(_tmpE);
       _tmpPos.set(cx, deckTopY, cz);
       _tmpScale.set(1, 1, 1);
-      const segM = new THREE.Matrix4().compose(_tmpPos, _tmpQ, _tmpScale).premultiply(_mStation);
-      pushWorldMatrix(stRailGlassMatrices, segM, 0, railH * 0.5 + 0.02, 0, 0, 0, 0, 0.06, railH - 0.16, len - 0.12);
-      pushWorldMatrix(stRailTopMatrices, segM, 0, railH, 0, 0, 0, 0, 0.11, 0.08, len);
-      pushWorldMatrix(stRailShoeMatrices, segM, 0, 0.05, 0, 0, 0, 0, 0.12, 0.1, len);
+      _mSeg.compose(_tmpPos, _tmpQ, _tmpScale).premultiply(_mStation);
+      pushWorldMatrix(stRailGlassMatrices, _mSeg, 0, railH * 0.5 + 0.02, 0, 0, 0, 0, 0.06, railH - 0.16, len - 0.12);
+      pushWorldMatrix(stRailTopMatrices, _mSeg, 0, railH, 0, 0, 0, 0, 0.11, 0.08, len);
+      pushWorldMatrix(stRailShoeMatrices, _mSeg, 0, 0.05, 0, 0, 0, 0, 0.12, 0.1, len);
       const postCount = Math.max(2, Math.round(len / 3.5) + 1);
       for (let pi = 0; pi < postCount; pi++) {
         const pz = -len * 0.5 + (len * pi) / (postCount - 1);
-        pushWorldMatrix(stPostMatrices, segM, 0, railH * 0.5, pz, 0, 0, 0, 1, 1, 1);
+        pushWorldMatrix(stPostMatrices, _mSeg, 0, railH * 0.5, pz, 0, 0, 0, 1, 1, 1);
       }
     };
 
@@ -1290,7 +1312,11 @@ export function buildChattogramWorld(
     portalSignB.position.set(0, archBaseY + archRadius * archScaleY - 0.8, stationZMin - 0.35);
     g.add(portalSignB);
 
-    // 12. Half-Height Platform Screen Doors (PSD) on BOTH Platforms 1 & 2!
+    // 12. Half-Height Platform Screen Doors (PSD) inside dedicated distance-culled group!
+    const psdGroup = new THREE.Group();
+    psdGroup.userData.dynamic = true;
+    g.add(psdGroup);
+
     const buildPsdLeaf = (): THREE.Group => {
       const leaf = new THREE.Group();
       const glass = new THREE.Mesh(sharedPsdLeafGlassGeo, psdGlassMat);
@@ -1311,6 +1337,8 @@ export function buildChattogramWorld(
       const stripe = new THREE.Mesh(sharedPsdLeafStripeGeo, psdTrimMat);
       stripe.position.y = deckTopY + 0.72;
       leaf.add(stripe);
+      // Merge identical-material pairs inside leaf (6 -> 4 meshes)
+      disposables.push(...mergeStaticGroup(leaf));
       return leaf;
     };
 
@@ -1324,13 +1352,9 @@ export function buildChattogramWorld(
         const segLen = zEnd - zStart;
         if (segLen <= 0.12) return;
         const cz = (zStart + zEnd) * 0.5;
-        // Solid waist-high stainless base panel
         pushWorldMatrix(stPsdStainlessMatrices, _mStation, psdX, deckTopY + 0.24, cz, 0, 0, 0, 0.12, 0.48, segLen);
-        // Clear upper glass panel
         pushWorldMatrix(stPsdGlassMatrices, _mStation, psdX, deckTopY + 0.84, cz, 0, 0, 0, 0.06, psdHalfHeight - 0.58, segLen - 0.08);
-        // Brushed stainless top handrail cap
         pushWorldMatrix(stPsdStainlessMatrices, _mStation, psdX, deckTopY + psdHalfHeight - 0.04, cz, 0, 0, 0, 0.14, 0.08, segLen);
-        // End stanchion mullions
         for (const ez of [zStart + 0.05, zEnd - 0.05]) {
           pushWorldMatrix(stPsdFrameMatrices, _mStation, psdX, psdMidY, ez, 0, 0, 0, 0.14, psdHalfHeight, 0.1);
         }
@@ -1343,10 +1367,10 @@ export function buildChattogramWorld(
 
         const dL = buildPsdLeaf();
         dL.position.set(psdX + slideOffsetDir * 0.08, 0, doorZ - leafW * 0.5);
-        g.add(dL);
+        psdGroup.add(dL);
         const dR = buildPsdLeaf();
         dR.position.set(psdX + slideOffsetDir * 0.08, 0, doorZ + leafW * 0.5);
-        g.add(dR);
+        psdGroup.add(dR);
 
         doorsArr.push({ left: dL, right: dR, closedOffset: doorZ });
         cursorZ = doorZ + doorHalfOpen;
@@ -1361,36 +1385,55 @@ export function buildChattogramWorld(
     // Glowing teal Stopping Zone Target Marker aligned strictly on Outbound Track (station x = -TRACK_OFFSET)
     const stopMarker = new THREE.Mesh(sharedStopMarkerGeo, sharedStopMarkerMat);
     stopMarker.position.set(-TRACK_OFFSET, 0.08, 0);
+    stopMarker.userData.dynamic = true;
     g.add(stopMarker);
 
-    // 13. Ambient waiting & animated walking commuters on BOTH Platform 1 & Platform 2!
+    // 13. Static waiting commuters collected into global InstancedMeshes (6 draw calls for ALL 84!)
     const attireColors = [0x2a6f97, 0xd94848, 0x2d6a4f, 0xe9a13b, 0x6c4c9e, 0xeef3f5];
     const waitingSpotsP1: [number, number][] = [
       [-7.8, -41.0], [-6.9, -31.8], [-8.0, -25.4], [-7.0, -18.8],
       [-7.8, -12.6], [-6.9, -6.5], [-7.6, 0.2], [-6.8, 7.2],
     ];
+    let slotInStation = 0;
     waitingSpotsP1.forEach(([wx, wz], n) => {
-      const fig = createCommuterFigure(
-        attireColors[(n + sDef.name.length) % attireColors.length],
-        n % 2 === 0 ? 0x24303a : 0x3b352c
-      );
-      fig.root.position.set(wx, deckTopY, wz);
-      fig.root.rotation.y = Math.PI / 2;
-      g.add(fig.root);
+      _tmpE.set(0, Math.PI / 2, 0);
+      _tmpQ.setFromEuler(_tmpE);
+      _tmpPos.set(wx, deckTopY, wz);
+      _tmpScale.set(1, 1, 1);
+      _mLocal.compose(_tmpPos, _tmpQ, _tmpScale);
+      waiterEntries.push({
+        stationIdx: si,
+        slotInStation: slotInStation++,
+        matrix: new THREE.Matrix4().multiplyMatrices(_mStation, _mLocal),
+        shirt: attireColors[(n + sDef.name.length) % attireColors.length],
+        pants: n % 2 === 0 ? 0x24303a : 0x3b352c,
+        skin: 0xc68e67,
+      });
     });
 
     const waitingSpotsP2: [number, number][] = [
       [7.6, -38.5], [6.8, -28.0], [7.9, -18.5], [6.9, -9.2], [7.7, 2.5], [6.8, 8.0],
     ];
     waitingSpotsP2.forEach(([wx, wz], n) => {
-      const fig = createCommuterFigure(
-        attireColors[(n + 3 + sDef.name.length) % attireColors.length],
-        n % 2 === 0 ? 0x2c3640 : 0x3b3228
-      );
-      fig.root.position.set(wx, deckTopY, wz);
-      fig.root.rotation.y = -Math.PI / 2;
-      g.add(fig.root);
+      _tmpE.set(0, -Math.PI / 2, 0);
+      _tmpQ.setFromEuler(_tmpE);
+      _tmpPos.set(wx, deckTopY, wz);
+      _tmpScale.set(1, 1, 1);
+      _mLocal.compose(_tmpPos, _tmpQ, _tmpScale);
+      waiterEntries.push({
+        stationIdx: si,
+        slotInStation: slotInStation++,
+        matrix: new THREE.Matrix4().multiplyMatrices(_mStation, _mLocal),
+        shirt: attireColors[(n + 3 + sDef.name.length) % attireColors.length],
+        pants: n % 2 === 0 ? 0x2c3640 : 0x3b3228,
+        skin: 0xc68e67,
+      });
     });
+
+    // Walking commuters inside dedicated distance-culled group per station
+    const npcGroup = new THREE.Group();
+    npcGroup.userData.dynamic = true;
+    g.add(npcGroup);
 
     const walkSpecs: { x: number; baseZ: number; range: number; speed: number; dir: 1 | -1 }[] = [
       { x: -6.4, baseZ: -32.0, range: 6.2, speed: 1.25, dir: 1 },
@@ -1407,9 +1450,11 @@ export function buildChattogramWorld(
       );
       fig.root.position.set(ws.x, deckTopY, ws.baseZ);
       fig.root.rotation.y = ws.dir === 1 ? 0 : Math.PI;
-      g.add(fig.root);
+      npcGroup.add(fig.root);
       walkingNpcs.push({
         figure: fig,
+        stationIdx: si,
+        npcIdx: wi,
         x: ws.x,
         baseZ: ws.baseZ,
         range: ws.range,
@@ -1419,16 +1464,111 @@ export function buildChattogramWorld(
       });
     });
 
+    // Merge all static structural meshes within THIS station (preserving per-station frustum culling!)
+    disposables.push(...mergeStaticGroup(g));
+
     root.add(g);
     stations.push({
       def: sDef,
       distanceM: sDef.t * totalLengthM,
+      worldPos: pos.clone(),
       group: g,
+      psdGroup,
+      npcGroup,
       psdDoors,
       inboundPsdDoors,
       stopMarker,
     });
   }
+
+  // Round-robin sort waiting commuters so reducing InstancedMesh.count trims evenly from EVERY station!
+  waiterEntries.sort((a, b) => a.slotInStation - b.slotInStation || a.stationIdx - b.stationIdx);
+  const totalWaiters = waiterEntries.length;
+  const waiterMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const waiterHairMat = new THREE.MeshLambertMaterial({ color: 0x1b1a1c });
+  const wTorsoGeo = new THREE.CylinderGeometry(0.18, 0.168, 0.5, 8);
+  wTorsoGeo.scale(1.15, 1.0, 0.72);
+  wTorsoGeo.translate(0, 1.18, 0);
+  const wArmGeo = new THREE.CapsuleGeometry(0.052, 0.36, 2, 5);
+  const wArmL = wArmGeo.clone();
+  wArmL.translate(-0.215, 1.14, 0);
+  const wArmR = wArmGeo.clone();
+  wArmR.translate(0.215, 1.14, 0);
+  const wShirtGeo = mergeColoredParts([
+    { geo: wTorsoGeo, color: 0xffffff },
+    { geo: wArmL, color: 0xffffff },
+    { geo: wArmR, color: 0xffffff },
+  ]);
+  const wWaistGeo = new THREE.CylinderGeometry(0.16, 0.155, 0.16, 8);
+  wWaistGeo.scale(1.05, 1.0, 0.68);
+  wWaistGeo.translate(0, 0.85, 0);
+  const wLegBase = new THREE.CylinderGeometry(0.072, 0.056, 0.78, 6);
+  const wLegL = wLegBase.clone();
+  wLegL.translate(-0.098, 0.41, 0);
+  const wLegR = wLegBase.clone();
+  wLegR.translate(0.098, 0.41, 0);
+  const wPantsGeo = mergeColoredParts([
+    { geo: wWaistGeo, color: 0xffffff },
+    { geo: wLegL, color: 0xffffff },
+    { geo: wLegR, color: 0xffffff },
+  ]);
+  const wHeadGeo = new THREE.SphereGeometry(0.138, 7, 6);
+  wHeadGeo.scale(0.95, 1.06, 0.98);
+  wHeadGeo.translate(0, 1.63, 0);
+  const wHairGeo = new THREE.SphereGeometry(0.145, 7, 5, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  wHairGeo.scale(0.97, 1.06, 1.0);
+  wHairGeo.translate(0, 1.652, -0.012);
+  const wShoeBox = new THREE.BoxGeometry(0.1, 0.08, 0.2);
+  const wShoeL = wShoeBox.clone();
+  wShoeL.translate(-0.098, 0.04, 0.045);
+  const wShoeR = wShoeBox.clone();
+  wShoeR.translate(0.098, 0.04, 0.045);
+  const wHairShoeGeo = mergeColoredParts([
+    { geo: wHairGeo, color: 0xffffff },
+    { geo: wShoeL, color: 0xffffff },
+    { geo: wShoeR, color: 0xffffff },
+  ]);
+
+  const waitShirtInst = new THREE.InstancedMesh(wShirtGeo, waiterMat, Math.max(1, totalWaiters));
+  const waitPantsInst = new THREE.InstancedMesh(wPantsGeo, waiterMat, Math.max(1, totalWaiters));
+  const waitHeadInst = new THREE.InstancedMesh(wHeadGeo, waiterMat, Math.max(1, totalWaiters));
+  const waitHairShoeInst = new THREE.InstancedMesh(wHairShoeGeo, waiterHairMat, Math.max(1, totalWaiters));
+  for (let i = 0; i < totalWaiters; i++) {
+    const e = waiterEntries[i];
+    waitShirtInst.setMatrixAt(i, e.matrix);
+    waitPantsInst.setMatrixAt(i, e.matrix);
+    waitHeadInst.setMatrixAt(i, e.matrix);
+    waitHairShoeInst.setMatrixAt(i, e.matrix);
+    waitShirtInst.setColorAt(i, _tmpColor.setHex(e.shirt));
+    waitPantsInst.setColorAt(i, _tmpColor.setHex(e.pants));
+    waitHeadInst.setColorAt(i, _tmpColor.setHex(e.skin));
+  }
+  if (waitShirtInst.instanceColor) waitShirtInst.instanceColor.needsUpdate = true;
+  if (waitPantsInst.instanceColor) waitPantsInst.instanceColor.needsUpdate = true;
+  if (waitHeadInst.instanceColor) waitHeadInst.instanceColor.needsUpdate = true;
+  waitShirtInst.count = totalWaiters;
+  waitPantsInst.count = totalWaiters;
+  waitHeadInst.count = totalWaiters;
+  waitHairShoeInst.count = totalWaiters;
+  waitShirtInst.computeBoundingSphere();
+  waitPantsInst.computeBoundingSphere();
+  waitHeadInst.computeBoundingSphere();
+  waitHairShoeInst.computeBoundingSphere();
+  root.add(waitShirtInst, waitPantsInst, waitHeadInst, waitHairShoeInst);
+
+  wTorsoGeo.dispose();
+  wArmGeo.dispose();
+  wArmL.dispose();
+  wArmR.dispose();
+  wWaistGeo.dispose();
+  wLegBase.dispose();
+  wLegL.dispose();
+  wLegR.dispose();
+  wHairGeo.dispose();
+  wShoeBox.dispose();
+  wShoeL.dispose();
+  wShoeR.dispose();
+  disposables.push(waiterMat, waiterHairMat, wShirtGeo, wPantsGeo, wHeadGeo, wHairShoeGeo);
 
   // Batch ALL repeated station arches, trusses, LED strips, columns, railings, treads & PSDs into world-level InstancedMeshes!
   const flushMatrices = (
@@ -1678,65 +1818,54 @@ export function buildChattogramWorld(
   waterMesh.position.set(RIVER_BANK_X + 320, -0.35, -620); // spans x in [118, 758], NEVER under the track!
   root.add(waterMesh);
 
-  // Cargo ships & river boats cruising cleanly inside the Karnaphuli River channel
+  // Cargo ships & river boats cruising cleanly inside the Karnaphuli River channel (1 merged mesh per boat!)
   const boats: RiverBoat[] = [];
+  const boatMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 });
+  const boatHullGeo = new THREE.BoxGeometry(8, 3.2, 28);
+  const boatBridgeGeo = new THREE.BoxGeometry(6.2, 4.5, 6.5);
+  const boatContGeo = new THREE.BoxGeometry(5.6, 2.8, 12);
+  const boatMeshGeoEven = mergeColoredParts([
+    { geo: boatHullGeo, color: 0xa3322f, matrix: new THREE.Matrix4().makeTranslation(0, 1.6, 0) },
+    { geo: boatBridgeGeo, color: 0xf4f7f8, matrix: new THREE.Matrix4().makeTranslation(0, 5.2, -7) },
+    { geo: boatContGeo, color: 0x0e7c7b, matrix: new THREE.Matrix4().makeTranslation(0, 4.1, 4) },
+  ]);
+  const boatMeshGeoOdd = mergeColoredParts([
+    { geo: boatHullGeo, color: 0x1d4e68, matrix: new THREE.Matrix4().makeTranslation(0, 1.6, 0) },
+    { geo: boatBridgeGeo, color: 0xf4f7f8, matrix: new THREE.Matrix4().makeTranslation(0, 5.2, -7) },
+    { geo: boatContGeo, color: 0x0e7c7b, matrix: new THREE.Matrix4().makeTranslation(0, 4.1, 4) },
+  ]);
+  boatHullGeo.dispose();
+  boatBridgeGeo.dispose();
+  boatContGeo.dispose();
+  disposables.push(boatMat, boatMeshGeoEven, boatMeshGeoOdd);
+
   for (let i = 0; i < 4; i++) {
     const bGroup = new THREE.Group();
-    const hull = new THREE.Mesh(
-      new THREE.BoxGeometry(8, 3.2, 28),
-      new THREE.MeshStandardMaterial({
-        color: i % 2 === 0 ? 0xa3322f : 0x1d4e68,
-        roughness: 0.55,
-      })
-    );
-    hull.position.y = 1.6;
-    bGroup.add(hull);
-
-    const bridge = new THREE.Mesh(
-      new THREE.BoxGeometry(6.2, 4.5, 6.5),
-      new THREE.MeshStandardMaterial({ color: 0xf4f7f8, roughness: 0.45 })
-    );
-    bridge.position.set(0, 5.2, -7);
-    bGroup.add(bridge);
-
-    const container = new THREE.Mesh(
-      new THREE.BoxGeometry(5.6, 2.8, 12),
-      new THREE.MeshStandardMaterial({ color: 0x0e7c7b, roughness: 0.6 })
-    );
-    container.position.set(0, 4.1, 4);
-    bGroup.add(container);
-
+    bGroup.add(new THREE.Mesh(i % 2 === 0 ? boatMeshGeoEven : boatMeshGeoOdd, boatMat));
     const baseZ = -480 - i * 240;
     bGroup.position.set(185 + i * 52, -0.3, baseZ);
     root.add(bGroup);
     boats.push({ group: bGroup, baseZ, speed: 4.5 + i * 1.4, range: 260 });
   }
 
-  // 8. Shah Amanat Airport Control Tower Landmark near end of Line 1
+  // 8. Shah Amanat Airport Control Tower Landmark near end of Line 1 (merged into 1 mesh!)
   if (line.id === 'line1') {
     const endPt = curve.getPointAt(0.95);
     const aptGroup = new THREE.Group();
-    const aptBase = new THREE.Mesh(
-      new THREE.BoxGeometry(36, 9, 64),
-      new THREE.MeshStandardMaterial({ color: 0xe6ecef, roughness: 0.45 })
-    );
-    aptBase.position.y = 4.5;
-    aptGroup.add(aptBase);
-
-    const atcShaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.8, 4.2, 34, 8),
-      concreteMat
-    );
-    atcShaft.position.set(18, 17, -18);
-    aptGroup.add(atcShaft);
-
-    const atcCab = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.2, 4.2, 5.5, 8),
-      new THREE.MeshStandardMaterial({ color: 0x0e7c7b, roughness: 0.2, metalness: 0.5 })
-    );
-    atcCab.position.set(18, 36.5, -18);
-    aptGroup.add(atcCab);
-
+    const aptBaseGeo = new THREE.BoxGeometry(36, 9, 64);
+    const atcShaftGeo = new THREE.CylinderGeometry(2.8, 4.2, 34, 8);
+    const atcCabGeo = new THREE.CylinderGeometry(6.2, 4.2, 5.5, 8);
+    const aptMergedGeo = mergeColoredParts([
+      { geo: aptBaseGeo, color: 0xe6ecef, matrix: new THREE.Matrix4().makeTranslation(0, 4.5, 0) },
+      { geo: atcShaftGeo, color: 0xf4f2ec, matrix: new THREE.Matrix4().makeTranslation(18, 17, -18) },
+      { geo: atcCabGeo, color: 0x0e7c7b, matrix: new THREE.Matrix4().makeTranslation(18, 36.5, -18) },
+    ]);
+    const aptMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 });
+    aptBaseGeo.dispose();
+    atcShaftGeo.dispose();
+    atcCabGeo.dispose();
+    disposables.push(aptMergedGeo, aptMat);
+    aptGroup.add(new THREE.Mesh(aptMergedGeo, aptMat));
     aptGroup.position.set(endPt.x - 54, 0, endPt.z);
     root.add(aptGroup);
   }
@@ -1896,11 +2025,27 @@ export function buildChattogramWorld(
     bulbMat.color.setHex(isNight ? 0xffe9a8 : 0xeef2f3);
   };
 
+  let maxNpcDistSq = 190 * 190;
+  let maxPsdDistSq = 210 * 210;
+  let maxNpcsPerStation = 6;
+  const setGraphicsConfig = (cfg: WorldGraphicsConfig) => {
+    cloudInst.count = Math.max(3, Math.min(48, cfg.cloudCount));
+    const waiterCount = Math.max(0, Math.min(totalWaiters, Math.round(totalWaiters * cfg.commuterScale)));
+    waitShirtInst.count = waiterCount;
+    waitPantsInst.count = waiterCount;
+    waitHeadInst.count = waiterCount;
+    waitHairShoeInst.count = waiterCount;
+    maxNpcDistSq = cfg.maxNpcDist * cfg.maxNpcDist;
+    maxPsdDistSq = cfg.maxPsdDist * cfg.maxPsdDist;
+    maxNpcsPerStation = cfg.maxNpcsPerStation;
+  };
+
   const updateWorld = (
     dt: number,
     elapsed: number,
     isRaining: boolean,
-    rainCenter: THREE.Vector3
+    rainCenter: THREE.Vector3,
+    cameraPos?: THREE.Vector3
   ) => {
     // Scroll water ripples smoothly
     waterTex.offset.y = (elapsed * 0.025) % 1;
@@ -1954,12 +2099,30 @@ export function buildChattogramWorld(
     carGlassInst.instanceMatrix.needsUpdate = true;
 
     // River ships gliding softly
-    for (const b of boats) {
+    for (let i = 0; i < boats.length; i++) {
+      const b = boats[i];
       b.group.position.z = b.baseZ + Math.sin(elapsed * 0.04 * b.speed) * b.range;
     }
 
-    // Animated station NPCs walking back & forth along platforms
-    for (const npc of walkingNpcs) {
+    // Distance-cull moving PSD doors & walking NPCs far from camera
+    const refPos = cameraPos ?? rainCenter;
+    for (let si = 0; si < stations.length; si++) {
+      const st = stations[si];
+      const dx = st.worldPos.x - refPos.x;
+      const dz = st.worldPos.z - refPos.z;
+      const distSq = dx * dx + dz * dz;
+      st.psdGroup.visible = distSq <= maxPsdDistSq;
+      st.npcGroup.visible = distSq <= maxNpcDistSq;
+    }
+
+    // Animate walking NPCs ONLY for visible nearby stations & within graphics budget
+    for (let i = 0; i < walkingNpcs.length; i++) {
+      const npc = walkingNpcs[i];
+      const st = stations[npc.stationIdx];
+      const show = st.npcGroup.visible && npc.npcIdx < maxNpcsPerStation;
+      npc.figure.root.visible = show;
+      if (!show) continue;
+
       let z = npc.figure.root.position.z + npc.dir * npc.speed * dt;
       if (z > npc.baseZ + npc.range) {
         z = npc.baseZ + npc.range;
@@ -2018,6 +2181,7 @@ export function buildChattogramWorld(
     setInboundDoorProgressForStation,
     setStopMarkersVisible,
     setNightMode,
+    setGraphicsConfig,
     updateWorld,
     dispose,
   };
