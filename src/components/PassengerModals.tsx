@@ -75,7 +75,7 @@ export function TicketBookingPanel({
   const canAffordWalletTopUp = economy.walletBdt >= 100;
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#071117]/75">
+    <div className="scroll-overlay fixed inset-0 z-30 flex items-center justify-center bg-[#071117]/75">
       <div className="w-full max-w-lg rounded-2xl bg-[#0d1c24] border border-white/15 shadow-2xl overflow-hidden">
         {/* Header Bar */}
         <div
@@ -265,7 +265,7 @@ export function TicketConfirmedCard({
   }, []);
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#071117]/60">
+    <div className="scroll-overlay fixed inset-0 z-30 flex items-center justify-center bg-[#071117]/60">
       <div
         data-testid="ticket-confirmed-card"
         className="w-full max-w-sm rounded-2xl bg-[#0d1e26] border border-[#2ad1c9]/55 shadow-2xl p-6 text-center flex flex-col items-center gap-3.5"
@@ -331,7 +331,7 @@ export function TripCompleteCard({
   onReturnHome,
 }: TripCompleteCardProps) {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#071117]/72">
+    <div className="scroll-overlay fixed inset-0 z-30 flex items-center justify-center bg-[#071117]/72">
       <div
         data-testid="trip-complete-card"
         className="w-full max-w-md rounded-2xl bg-[#0d1e26] border border-[#2ad1c9]/50 shadow-2xl overflow-hidden"

@@ -1,13 +1,11 @@
 import { X } from 'lucide-react';
-import type { CameraMode, FeatureToggles, GraphicsQuality, WeatherMode } from '../game/systems/types';
+import type { FeatureToggles, GraphicsQuality, WeatherMode } from '../game/systems/types';
 
 interface SettingsModalProps {
   toggles: FeatureToggles;
   weather: WeatherMode;
-  cameraMode: CameraMode;
   onUpdateToggle: <K extends keyof FeatureToggles>(key: K, val: FeatureToggles[K]) => void;
   onSetWeather: (w: WeatherMode) => void;
-  onSetCamera: (c: CameraMode) => void;
   onClose: () => void;
 }
 
@@ -35,10 +33,8 @@ const GRAPHICS_OPTIONS: { id: GraphicsQuality; label: string; hint: string }[] =
 export function SettingsModal({
   toggles,
   weather,
-  cameraMode,
   onUpdateToggle,
   onSetWeather,
-  onSetCamera,
   onClose,
 }: SettingsModalProps) {
   const activeGfxHint =
@@ -46,12 +42,12 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-4"
+      className="scroll-overlay fixed inset-0 z-40 flex items-center justify-center bg-black/72"
       role="dialog"
       aria-modal="true"
       aria-label="Simulator Settings"
     >
-      <div className="w-full max-w-xl max-h-[82vh] bg-[#0f1d24] border border-white/15 rounded-xl overflow-hidden flex flex-col shadow-2xl">
+      <div className="w-full max-w-xl max-h-[calc(100dvh-2rem)] bg-[#0f1d24] border border-white/15 rounded-xl overflow-hidden flex flex-col shadow-2xl">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
           <h2 className="font-display font-bold text-lg text-white">Settings & Assists</h2>
           <button
@@ -113,34 +109,6 @@ export function SettingsModal({
                   }`}
                 >
                   {w.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Camera Perspective */}
-          <div>
-            <div className="text-xs font-semibold text-[#c5d7dd] mb-2">Camera View (C)</div>
-            <div className="grid grid-cols-4 gap-2">
-              {(
-                [
-                  { id: 'cockpit', label: 'Cockpit' },
-                  { id: 'chase', label: 'Exterior' },
-                  { id: 'passenger', label: 'Cabin' },
-                  { id: 'orbit', label: 'Orbit' },
-                ] as const
-              ).map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => onSetCamera(c.id)}
-                  className={`py-2 rounded-lg text-xs font-semibold cursor-pointer ${
-                    cameraMode === c.id
-                      ? 'bg-[#0E7C7B] text-white'
-                      : 'bg-white/8 hover:bg-white/14 text-[#d1e0e5]'
-                  }`}
-                >
-                  {c.label}
                 </button>
               ))}
             </div>

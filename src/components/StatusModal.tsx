@@ -9,7 +9,7 @@ interface PauseModalProps {
 export function PauseModal({ onResume, onRestart, onTitle }: PauseModalProps) {
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/68 p-4"
+      className="scroll-overlay fixed inset-0 z-40 flex items-center justify-center bg-black/68"
       role="dialog"
       aria-modal="true"
       aria-label="Simulation Paused"
@@ -59,7 +59,7 @@ export function TripSummaryModal({
 }: TripSummaryModalProps) {
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-4"
+      className="scroll-overlay fixed inset-0 z-40 flex items-center justify-center bg-black/72"
       role="dialog"
       aria-modal="true"
       aria-label="Corridor Run Complete"

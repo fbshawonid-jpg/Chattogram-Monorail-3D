@@ -83,6 +83,10 @@ input[type='range'].rail-slider::-moz-range-thumb {
   background: rgba(244, 247, 248, 0.22);
   border-radius: 3px;
 }
+.modal-scroll {
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
 
 /* Safe-area inset padding for mobile notches / home indicator in landscape */
 .safe-hud-pad {
@@ -92,6 +96,31 @@ input[type='range'].rail-slider::-moz-range-thumb {
   padding-right: max(0.5rem, env(safe-area-inset-right));
 }
 
+.screen-scroll {
+  box-sizing: border-box;
+  max-height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: max(1.5rem, env(safe-area-inset-top))
+    max(1.5rem, env(safe-area-inset-right))
+    max(1.5rem, env(safe-area-inset-bottom))
+    max(1.5rem, env(safe-area-inset-left));
+}
+
+.scroll-overlay {
+  box-sizing: border-box;
+  max-height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: max(1rem, env(safe-area-inset-top))
+    max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom))
+    max(1rem, env(safe-area-inset-left));
+  align-items: safe center;
+}
+
 /* iPhone / iOS Safari long-press protection for driving buttons */
 .no-touch-callout {
   user-select: none;
@@ -99,4 +128,12 @@ input[type='range'].rail-slider::-moz-range-thumb {
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
   touch-action: none;
+}
+
+.camera-bar {
+  touch-action: pan-x;
+  scrollbar-width: none;
+}
+.camera-bar::-webkit-scrollbar {
+  display: none;
 }

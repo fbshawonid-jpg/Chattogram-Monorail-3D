@@ -48,7 +48,6 @@ interface DrivingHudProps {
   onHorn: () => void;
   onToggleHeadlights: () => void;
   onToggleWipers: () => void;
-  onCycleCamera: () => void;
   onSetCamera: (cam: CameraMode) => void;
   onResetView: () => void;
   onCycleWeather: () => void;
@@ -569,16 +568,49 @@ const CenterActionPill = memo(function CenterActionPill({
   );
 });
 
+const CameraBar = memo(function CameraBar({
+  onSetCamera,
+}: {
+  onSetCamera: (cam: CameraMode) => void;
+}) {
+  const cameraMode = useHudSelector((s) => s.cameraMode);
+  const modes: { id: CameraMode; label: string }[] = [
+    { id: 'cockpit', label: 'Cockpit' },
+    { id: 'chase', label: 'Chase' },
+    { id: 'passenger', label: 'Passenger' },
+    { id: 'orbit', label: 'Orbit' },
+  ];
+
+  return (
+    <div className="camera-bar pointer-events-auto flex w-fit max-w-[calc(100vw-1rem)] items-center gap-1 overflow-x-auto rounded-xl border border-white/14 bg-[rgba(12,24,30,0.88)] p-1 shadow-xl shadow-black/35">
+      {modes.map(({ id, label }) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={cameraMode === id}
+          onClick={() => onSetCamera(id)}
+          className={`flex min-h-11 min-w-[92px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold transition-colors ${
+            cameraMode === id
+              ? 'bg-[#0E7C7B] text-white'
+              : 'text-[#d3e2e7] hover:bg-white/10'
+          }`}
+        >
+          <Camera className="h-3.5 w-3.5 shrink-0 text-[#5cf0e8]" />
+          <span>{label}</span>
+        </button>
+      ))}
+    </div>
+  );
+});
+
 const PassengerBottomSection = memo(function PassengerBottomSection({
   line,
-  onSetCamera,
   onToggleDoors,
   onHorn,
   onBoardTrain,
   onExitTrain,
 }: {
   line: LineDef;
-  onSetCamera: (cam: CameraMode) => void;
   onToggleDoors: () => void;
   onHorn: () => void;
   onBoardTrain: () => void;
@@ -590,7 +622,6 @@ const PassengerBottomSection = memo(function PassengerBottomSection({
   const arrivalSec = useHudSelector((s) => s.passengerArrivalCountdownSec);
   const speed = useHudSelector((s) => Math.round(s.speedKmh));
   const overspeed = useHudSelector((s) => s.speedKmh > s.speedLimitKmh + 3);
-  const cameraMode = useHudSelector((s) => s.cameraMode);
   const doorsOpen = useHudSelector((s) => s.doorState === 'open' || s.doorState === 'opening');
 
   if (
@@ -712,29 +743,6 @@ const PassengerBottomSection = memo(function PassengerBottomSection({
         <span className="text-[9px] text-[#9eb6bf]">km/h</span>
       </div>
 
-      <div className="flex items-center gap-1 shrink-0">
-        {(
-          [
-            { id: 'passenger', label: 'Cabin' },
-            { id: 'chase', label: 'Exterior' },
-            { id: 'orbit', label: 'Orbit' },
-          ] as const
-        ).map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            onClick={() => onSetCamera(c.id)}
-            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
-              cameraMode === c.id
-                ? 'bg-[#0E7C7B] text-white'
-                : 'bg-white/10 text-[#d3e2e7] hover:bg-white/15'
-            }`}
-          >
-            {c.label}
-          </button>
-        ))}
-      </div>
-
       <div className="flex items-center gap-1 pl-1 border-l border-white/12 shrink-0">
         <button
           type="button"
@@ -775,7 +783,6 @@ const TopRightMenu = memo(function TopRightMenu({
   onToggleHeadlights,
   onToggleWipers,
   onToggleAutoPilot,
-  onCycleCamera,
   onResetView,
   onCycleWeather,
   onOpenMap,
@@ -794,17 +801,6 @@ const TopRightMenu = memo(function TopRightMenu({
   const headlightsOn = useHudSelector((s) => s.headlightsOn);
   const wipersOn = useHudSelector((s) => s.wipersOn);
   const peakActive = useHudSelector((s) => s.peakActive);
-  const cameraMode = useHudSelector((s) => s.cameraMode);
-
-  const cameraLabel =
-    cameraMode === 'cockpit'
-      ? 'Cockpit'
-      : cameraMode === 'passenger'
-        ? 'Cabin'
-        : cameraMode === 'chase'
-          ? 'Exterior'
-          : 'Orbit';
-
   return (
     <div className="pointer-events-auto relative flex flex-col items-end shrink-0">
       <div className="flex items-center gap-1">
@@ -927,18 +923,6 @@ const TopRightMenu = memo(function TopRightMenu({
             type="button"
             onClick={(e) => {
               e.currentTarget.blur();
-              onCycleCamera();
-            }}
-            className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/12 cursor-pointer"
-          >
-            <Camera className="w-3.5 h-3.5 text-[#5cf0e8] shrink-0" />
-            <span className="truncate">{cameraLabel} (C)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.blur();
               onResetView();
             }}
             className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/12 cursor-pointer"
@@ -1042,41 +1026,43 @@ const TopRightMenu = memo(function TopRightMenu({
 export function DrivingHud(props: DrivingHudProps) {
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between safe-hud-pad">
-      {/* Top Perimeter Row */}
-      <div className="flex items-start justify-between gap-2 w-full">
-        <NextStationCard
-          line={props.line}
-          mode={props.mode}
-          showSpeedLimit={props.toggles.speedLimitHud}
-          showBrakingMarker={props.toggles.brakingDistanceIndicator}
-        />
+      <div className="flex w-full shrink-0 flex-col items-center gap-1">
+        <div className="flex items-start justify-between gap-2 w-full">
+          <NextStationCard
+            line={props.line}
+            mode={props.mode}
+            showSpeedLimit={props.toggles.speedLimitHud}
+            showBrakingMarker={props.toggles.brakingDistanceIndicator}
+          />
 
-        <CenterTopBanners
-          mode={props.mode}
-          announcementsEnabled={props.toggles.bilingualAnnouncements}
-        />
+          <CenterTopBanners
+            mode={props.mode}
+            announcementsEnabled={props.toggles.bilingualAnnouncements}
+          />
 
-        <TopRightMenu
-          mode={props.mode}
-          weather={props.weather}
-          muted={props.muted}
-          announcementsMuted={props.announcementsMuted}
-          toggles={props.toggles}
-          economy={props.economy}
-          onToggleHeadlights={props.onToggleHeadlights}
-          onToggleWipers={props.onToggleWipers}
-          onToggleAutoPilot={props.onToggleAutoPilot}
-          onCycleCamera={props.onCycleCamera}
-          onResetView={props.onResetView}
-          onCycleWeather={props.onCycleWeather}
-          onOpenMap={props.onOpenMap}
-          onOpenShop={props.onOpenShop}
-          onOpenSettings={props.onOpenSettings}
-          onToggleMute={props.onToggleMute}
-          onToggleAnnouncementsMute={props.onToggleAnnouncementsMute}
-          onPause={props.onPause}
-          fpsRef={props.fpsRef}
-        />
+          <TopRightMenu
+            mode={props.mode}
+            weather={props.weather}
+            muted={props.muted}
+            announcementsMuted={props.announcementsMuted}
+            toggles={props.toggles}
+            economy={props.economy}
+            onToggleHeadlights={props.onToggleHeadlights}
+            onToggleWipers={props.onToggleWipers}
+            onToggleAutoPilot={props.onToggleAutoPilot}
+            onResetView={props.onResetView}
+            onCycleWeather={props.onCycleWeather}
+            onOpenMap={props.onOpenMap}
+            onOpenShop={props.onOpenShop}
+            onOpenSettings={props.onOpenSettings}
+            onToggleMute={props.onToggleMute}
+            onToggleAnnouncementsMute={props.onToggleAnnouncementsMute}
+            onPause={props.onPause}
+            fpsRef={props.fpsRef}
+          />
+        </div>
+
+        <CameraBar onSetCamera={props.onSetCamera} />
       </div>
 
       {/* Bottom Row: Compact Trigger Controls / Passenger Cards */}
@@ -1084,7 +1070,6 @@ export function DrivingHud(props: DrivingHudProps) {
         {props.mode === 'passenger' ? (
           <PassengerBottomSection
             line={props.line}
-            onSetCamera={props.onSetCamera}
             onToggleDoors={props.onToggleDoors}
             onHorn={props.onHorn}
             onBoardTrain={props.onBoardTrain}

@@ -20,7 +20,7 @@ export function TitleScreen({
   onOpenMap,
 }: TitleScreenProps) {
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-6 md:p-10 pointer-events-none">
+    <div className="screen-scroll fixed inset-0 z-20 flex flex-col justify-between pointer-events-none">
       {/* Subtle directional gradient scrim in upper-left so title sits cleanly over live 3D sky */}
       <div
         className="absolute inset-0 pointer-events-none"

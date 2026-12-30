@@ -82,7 +82,6 @@ export default function App() {
   const passengerStage = useHudSelector((s) => s.passengerStage);
   const passengerActiveTicket = useHudSelector((s) => s.passengerActiveTicket);
   const finalReport = useHudSelector((s) => s.finalReport);
-  const cameraMode = useHudSelector((s) => s.cameraMode);
 
   const [engineReady, setEngineReady] = useState(false);
   const [phase, setPhase] = useState<AppPhase>('title');
@@ -434,7 +433,6 @@ export default function App() {
   const handleHorn = useCallback(() => engineRef.current?.triggerHorn(), []);
   const handleToggleHeadlights = useCallback(() => engineRef.current?.toggleHeadlights(), []);
   const handleToggleWipers = useCallback(() => engineRef.current?.toggleWipers(), []);
-  const handleCycleCamera = useCallback(() => engineRef.current?.cycleCamera(), []);
   const handleSetCamera = useCallback((cam: CameraMode) => engineRef.current?.setCameraMode(cam), []);
   const handleResetView = useCallback(() => engineRef.current?.resetView(), []);
   const handleToggleAutoPilot = useCallback(() => {
@@ -558,7 +556,6 @@ export default function App() {
           onHorn={handleHorn}
           onToggleHeadlights={handleToggleHeadlights}
           onToggleWipers={handleToggleWipers}
-          onCycleCamera={handleCycleCamera}
           onSetCamera={handleSetCamera}
           onResetView={handleResetView}
           onCycleWeather={handleCycleWeather}
@@ -684,13 +681,11 @@ export default function App() {
           <SettingsModal
             toggles={toggles}
             weather={weather}
-            cameraMode={cameraMode}
             onUpdateToggle={handleUpdateToggle}
             onSetWeather={(w) => {
               setWeather(w);
               engineRef.current?.applyWeather(w);
             }}
-            onSetCamera={handleSetCamera}
             onClose={() => setActiveModal('none')}
           />
         )}

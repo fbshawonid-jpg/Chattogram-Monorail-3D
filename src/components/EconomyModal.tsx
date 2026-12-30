@@ -34,12 +34,12 @@ export function EconomyModal({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-4"
+      className="scroll-overlay fixed inset-0 z-40 flex items-center justify-center bg-black/72"
       role="dialog"
       aria-modal="true"
       aria-label="Smart Card, Shop and Trading"
     >
-      <div className="w-full max-w-3xl max-h-[84vh] bg-[#0f1d24] border border-white/15 rounded-xl overflow-hidden flex flex-col shadow-2xl">
+      <div className="w-full max-w-3xl max-h-[calc(100dvh-2rem)] bg-[#0f1d24] border border-white/15 rounded-xl overflow-hidden flex flex-col shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
           <div>

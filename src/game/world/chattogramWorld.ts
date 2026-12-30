@@ -459,6 +459,8 @@ export function buildChattogramWorld(
   const beamTop = 0.0;
   const beamBot = -1.65;
   const roadHalfW = 16.5;
+  const walkwayWidth = 1.05;
+  const walkwayOffset = TRACK_OFFSET + beamHalfW + walkwayWidth * 0.5 + 0.06;
 
   const beamRepeatLen = Math.max(60, Math.round(totalLengthM / 8));
   const roadRepeatLen = Math.max(60, Math.round(totalLengthM / 18));
@@ -596,7 +598,15 @@ export function buildChattogramWorld(
   const lampPoleGeo = new THREE.CylinderGeometry(0.08, 0.12, 6.2, 6);
   const lampArmGeo = new THREE.BoxGeometry(3.2, 0.1, 0.12);
   const lampHeadGeo = new THREE.BoxGeometry(0.55, 0.14, 0.28);
-  disposables.push(pierStemGeo, pierCapGeo, lampPoleGeo, lampArmGeo, lampHeadGeo);
+  const walkwayBracketGeo = new THREE.BoxGeometry(0.22, 1.72, 1.4);
+  disposables.push(
+    pierStemGeo,
+    pierCapGeo,
+    lampPoleGeo,
+    lampArmGeo,
+    lampHeadGeo,
+    walkwayBracketGeo
+  );
 
   const pierCount = Math.max(96, Math.round(totalLengthM / 20));
   const dummy = new THREE.Object3D();
@@ -605,6 +615,7 @@ export function buildChattogramWorld(
   const lampInst = new THREE.InstancedMesh(lampPoleGeo, steelMat, pierCount);
   const lampArmInst = new THREE.InstancedMesh(lampArmGeo, steelMat, pierCount);
   const bulbInst = new THREE.InstancedMesh(lampHeadGeo, bulbMat, pierCount * 2);
+  const walkwayBracketInst = new THREE.InstancedMesh(walkwayBracketGeo, steelMat, pierCount * 2);
 
   let bulbIdx = 0;
   for (let i = 0; i < pierCount; i++) {
@@ -626,8 +637,19 @@ export function buildChattogramWorld(
     dummy.updateMatrix();
     capInst.setMatrixAt(i, dummy.matrix);
 
-    // Streetlamp along boulevard edge
     _right.crossVectors(_t, _up).normalize();
+    for (const side of [-1, 1]) {
+      dummy.position.set(
+        _p.x + _right.x * side * 3.48,
+        _p.y - 0.78,
+        _p.z + _right.z * side * 3.48
+      );
+      dummy.rotation.set(0, angleY, 0);
+      dummy.updateMatrix();
+      walkwayBracketInst.setMatrixAt(i * 2 + (side === 1 ? 0 : 1), dummy.matrix);
+    }
+
+    // Streetlamp along boulevard edge
     const side = i % 2 === 0 ? 1 : -1;
     const lx = _p.x + _right.x * (15.4 * side);
     const lz = _p.z + _right.z * (15.4 * side);
@@ -658,7 +680,121 @@ export function buildChattogramWorld(
   lampInst.computeBoundingSphere();
   lampArmInst.computeBoundingSphere();
   bulbInst.computeBoundingSphere();
-  root.add(pierInst, capInst, lampInst, lampArmInst, bulbInst);
+  walkwayBracketInst.computeBoundingSphere();
+  root.add(pierInst, capInst, lampInst, lampArmInst, bulbInst, walkwayBracketInst);
+
+  const buildCorridorBoxGeometry = (
+    lateralOffsets: readonly number[],
+    centerY: number,
+    width: number,
+    height: number
+  ): THREE.BufferGeometry => {
+    const positions: number[] = [];
+    const indices: number[] = [];
+    for (const lateralOffset of lateralOffsets) {
+      const firstVertex = positions.length / 3;
+      for (let i = 0; i <= segCount; i++) {
+        const u = i / segCount;
+        curve.getPointAt(u, _p);
+        curve.getTangentAt(u, _t).normalize();
+        _right.crossVectors(_t, _up).normalize();
+
+        const lateralA = lateralOffset - width * 0.5;
+        const lateralB = lateralOffset + width * 0.5;
+        const bottomY = _p.y + centerY - height * 0.5;
+        const topY = _p.y + centerY + height * 0.5;
+        positions.push(
+          _p.x + _right.x * lateralA, bottomY, _p.z + _right.z * lateralA,
+          _p.x + _right.x * lateralB, bottomY, _p.z + _right.z * lateralB,
+          _p.x + _right.x * lateralB, topY, _p.z + _right.z * lateralB,
+          _p.x + _right.x * lateralA, topY, _p.z + _right.z * lateralA
+        );
+      }
+
+      for (let i = 0; i < segCount; i++) {
+        const a = firstVertex + i * 4;
+        const next = a + 4;
+        for (let edge = 0; edge < 4; edge++) {
+          const edgeNext = (edge + 1) % 4;
+          const v0 = a + edge;
+          const v1 = a + edgeNext;
+          const v2 = next + edgeNext;
+          const v3 = next + edge;
+          indices.push(v0, v2, v1, v0, v3, v2);
+        }
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    disposables.push(geometry);
+    return geometry;
+  };
+
+  const walkwayOffsets = [-walkwayOffset, walkwayOffset];
+  const walkwayDeckGeo = buildCorridorBoxGeometry(walkwayOffsets, 0.02, walkwayWidth, 0.12);
+  const walkwayMat = new THREE.MeshStandardMaterial({
+    color: 0xc2bdb2,
+    roughness: 0.82,
+    metalness: 0.04,
+  });
+  const walkwayDeck = new THREE.Mesh(walkwayDeckGeo, walkwayMat);
+  walkwayDeck.receiveShadow = true;
+  root.add(walkwayDeck);
+
+  const railOffsets = walkwayOffsets.map((side) =>
+    side + Math.sign(side) * (walkwayWidth * 0.5 - 0.055)
+  );
+  const lowerRailGeo = buildCorridorBoxGeometry(railOffsets, 0.63, 0.1, 0.09);
+  const upperRailGeo = buildCorridorBoxGeometry(railOffsets, 1.08, 0.1, 0.09);
+  const walkwayRailMat = new THREE.MeshStandardMaterial({
+    color: 0x73818a,
+    roughness: 0.28,
+    metalness: 0.82,
+  });
+  const walkwayRails = new THREE.Group();
+  const lowerRail = new THREE.Mesh(lowerRailGeo, walkwayRailMat);
+  const upperRail = new THREE.Mesh(upperRailGeo, walkwayRailMat);
+  lowerRail.castShadow = true;
+  upperRail.castShadow = true;
+  walkwayRails.add(lowerRail, upperRail);
+  root.add(walkwayRails);
+  disposables.push(walkwayMat, walkwayRailMat);
+
+  const walkwayPostGeo = new THREE.BoxGeometry(0.1, 1.1, 0.1);
+  const walkwayPostCount = Math.ceil(totalLengthM / 3.5);
+  const walkwayPostInst = new THREE.InstancedMesh(
+    walkwayPostGeo,
+    walkwayRailMat,
+    walkwayPostCount * 2
+  );
+  for (let i = 0; i < walkwayPostCount; i++) {
+    const u = (i + 0.5) / walkwayPostCount;
+    curve.getPointAt(u, _p);
+    curve.getTangentAt(u, _t).normalize();
+    _right.crossVectors(_t, _up).normalize();
+    const angleY = Math.atan2(_t.x, _t.z);
+
+    for (let sideIndex = 0; sideIndex < walkwayOffsets.length; sideIndex++) {
+      const side = Math.sign(walkwayOffsets[sideIndex]);
+      const lateral = walkwayOffset + walkwayWidth * 0.5 - 0.055;
+      dummy.position.set(
+        _p.x + _right.x * side * lateral,
+        _p.y + 0.63,
+        _p.z + _right.z * side * lateral
+      );
+      dummy.rotation.set(0, angleY, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      walkwayPostInst.setMatrixAt(i * 2 + sideIndex, dummy.matrix);
+    }
+  }
+  walkwayPostInst.castShadow = true;
+  walkwayPostInst.computeBoundingSphere();
+  root.add(walkwayPostInst);
+  disposables.push(walkwayPostGeo);
 
   // Trackside speed marker posts outside both tracks (skip inside station canopies!)
   const stationPositions = line.stations.map((sDef) => curve.getPointAt(sDef.t));
@@ -692,15 +828,15 @@ export function buildChattogramWorld(
     const angleY = Math.atan2(_t.x, _t.z);
 
     for (const side of [-1, 1]) {
-      const mx = _p.x + _right.x * 4.55 * side;
-      const mz = _p.z + _right.z * 4.55 * side;
-      dummy.position.set(mx, _p.y + 0.55, mz);
+      const mx = _p.x + _right.x * walkwayOffset * side;
+      const mz = _p.z + _right.z * walkwayOffset * side;
+      dummy.position.set(mx, _p.y + 0.08 + 0.725, mz);
       dummy.rotation.set(0, angleY, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       markerPostInst.setMatrixAt(mIdx, dummy.matrix);
 
-      dummy.position.set(mx, _p.y + 1.15, mz);
+      dummy.position.set(mx, _p.y + 0.08 + 1.45 + 0.21, mz);
       dummy.updateMatrix();
       markerCapInst.setMatrixAt(mIdx, dummy.matrix);
       mIdx++;

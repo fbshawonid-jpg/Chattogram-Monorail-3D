@@ -170,12 +170,12 @@ export function MapModal({ activeLineId, onSelectLine, onClose }: MapModalProps)
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-4"
+      className="scroll-overlay fixed inset-0 z-40 flex items-center justify-center bg-black/72"
       role="dialog"
       aria-modal="true"
       aria-label="Chattogram Monorail Network Map"
     >
-      <div className="w-full max-w-5xl h-[82vh] bg-[#0f1d24] border border-white/15 rounded-xl overflow-hidden flex flex-col shadow-2xl">
+      <div className="w-full max-w-5xl h-[82vh] max-h-[calc(100dvh-2rem)] bg-[#0f1d24] border border-white/15 rounded-xl overflow-hidden flex flex-col shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
           <div className="flex items-center gap-4">
@@ -276,7 +276,7 @@ export function MapModal({ activeLineId, onSelectLine, onClose }: MapModalProps)
           </div>
 
           {/* Main Map View */}
-          <div className="relative w-full h-full min-h-[320px] bg-[#0b161b]">
+          <div className="relative w-full h-full min-h-[min(320px,40dvh)] bg-[#0b161b]">
             {tab === 'schematic' ? (
               <div className="w-full h-full flex items-center justify-center p-4 bg-[#e8eff2]">
                 <img
