@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   buildMonorailRig,
   AISLE_HALF_WIDTH,
@@ -70,6 +74,7 @@ const WEATHER_PRESETS: Record<
     exposure: number;
     isNight: boolean;
     isRain: boolean;
+    bloom: { strength: number; radius: number; threshold: number };
   }
 > = {
   afternoon: {
@@ -84,6 +89,8 @@ const WEATHER_PRESETS: Record<
     exposure: 1.12,
     isNight: false,
     isRain: false,
+    // Off in bright daylight so sky and white walls never wash out
+    bloom: { strength: 0.0, radius: 0.35, threshold: 1.35 },
   },
   sunset: {
     bgHex: 0xe69f73,
@@ -97,6 +104,8 @@ const WEATHER_PRESETS: Record<
     exposure: 1.05,
     isNight: false,
     isRain: false,
+    // Medium warm glow for streetlights, station LEDs, and headlights at evening
+    bloom: { strength: 0.32, radius: 0.45, threshold: 0.92 },
   },
   night: {
     bgHex: 0x0d1b2a,
@@ -110,6 +119,8 @@ const WEATHER_PRESETS: Record<
     exposure: 0.92,
     isNight: true,
     isRain: false,
+    // Strong selective glow for headlights, taillights, streetlights, station LEDs & lit windows
+    bloom: { strength: 0.65, radius: 0.55, threshold: 0.85 },
   },
   rain: {
     bgHex: 0x7a92a1,
@@ -123,6 +134,8 @@ const WEATHER_PRESETS: Record<
     exposure: 0.96,
     isNight: false,
     isRain: true,
+    // Medium soft halo on bright lamps through overcast monsoon air
+    bloom: { strength: 0.36, radius: 0.5, threshold: 0.9 },
   },
 };
 
@@ -250,6 +263,12 @@ export class MonorailEngine {
   private pmrem: THREE.PMREMGenerator;
   private envTex: THREE.Texture;
   private isSoftwareGl: boolean;
+  private isMobileDevice: boolean;
+  private lastPixelRatio = 1;
+  private composer: EffectComposer | null = null;
+  private composerTarget: THREE.WebGLRenderTarget | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private outputPass: OutputPass | null = null;
 
   private world: ChattogramWorld | null = null;
   private rig: MonorailRig | null = null;
@@ -321,6 +340,8 @@ export class MonorailEngine {
 
   // Input & 360° Free-Look Camera state
   private keys = new Set<string>();
+  private throttleHeld = false;
+  private brakeHeld = false;
   private orbitControls: OrbitControls;
   private hasPrevLeadPos = false;
   private lookYaw = 0; // Unbounded 360° horizontal look inside cockpit/passenger
@@ -356,6 +377,10 @@ export class MonorailEngine {
     this.callbacks = initial.callbacks;
 
     this.isSoftwareGl = detectSoftwareGl();
+    this.isMobileDevice =
+      /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse)').matches);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -364,9 +389,8 @@ export class MonorailEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5)
-    );
+    this.lastPixelRatio = this.getTargetPixelRatio();
+    this.renderer.setPixelRatio(this.lastPixelRatio);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.toggles.dynamicShadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(container.clientWidth || 1280, container.clientHeight || 720);
@@ -397,6 +421,38 @@ export class MonorailEngine {
       1150
     );
     this.scene.add(this.camera);
+
+    // Lightweight HDR post-processing pipeline (auto-disabled on software WebGL)
+    if (!this.isSoftwareGl) {
+      const initW = Math.max(1, container.clientWidth || window.innerWidth);
+      const initH = Math.max(1, container.clientHeight || window.innerHeight);
+      const bloomScale = this.isMobileDevice ? 0.35 : 0.5;
+      this.composerTarget = new THREE.WebGLRenderTarget(initW, initH, {
+        type: THREE.HalfFloatType,
+        samples: 0,
+      });
+      this.composer = new EffectComposer(this.renderer, this.composerTarget);
+      this.composer.setPixelRatio(this.lastPixelRatio);
+      this.composer.setSize(initW, initH);
+
+      const renderPass = new RenderPass(this.scene, this.camera);
+      this.composer.addPass(renderPass);
+
+      const bw = Math.max(1, Math.floor(initW * bloomScale));
+      const bh = Math.max(1, Math.floor(initH * bloomScale));
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(bw, bh),
+        wp.bloom.strength,
+        wp.bloom.radius,
+        wp.bloom.threshold
+      );
+      this.composer.addPass(this.bloomPass);
+      this.bloomPass.setSize(bw, bh);
+
+      // OutputPass applies renderer.toneMapping (ACESFilmicToneMapping), toneMappingExposure & sRGB conversion
+      this.outputPass = new OutputPass();
+      this.composer.addPass(this.outputPass);
+    }
 
     // Smooth 360° OrbitControls for exterior Chase & Orbit modes
     this.orbitControls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -1100,6 +1156,8 @@ export class MonorailEngine {
         this.audio.unlock();
       }
       this.keys.clear();
+      this.throttleHeld = false;
+      this.brakeHeld = false;
     }
     this.updateCameraVisibility();
     this.syncOrbitControlsMode();
@@ -1152,11 +1210,21 @@ export class MonorailEngine {
     }
   }
 
+  public setThrottleHeld(held: boolean): void {
+    this.throttleHeld = held;
+  }
+
+  public setBrakeHeld(held: boolean): void {
+    this.brakeHeld = held;
+  }
+
   public triggerEmergencyBrake(): void {
     this.physics.emergencyBrake = !this.physics.emergencyBrake;
     if (this.physics.emergencyBrake) {
       this.physics.throttle = 0;
       this.physics.brake = 1;
+      this.throttleHeld = false;
+      this.brakeHeld = false;
       this.audio.playHorn();
     }
     this.emitHud(true);
@@ -1274,6 +1342,7 @@ export class MonorailEngine {
     if (!this.isSoftwareGl) {
       this.renderer.shadowMap.enabled = toggles.dynamicShadows;
     }
+    this.syncBloomParams();
     this.emitHud(true);
   }
 
@@ -1344,7 +1413,32 @@ export class MonorailEngine {
     if (p.isRain) {
       this.wipersOn = true;
     }
+    this.syncBloomParams();
     this.emitHud(true);
+  }
+
+  private getTargetPixelRatio(): number {
+    if (this.isSoftwareGl) return 1;
+    const cap = this.isMobileDevice ? 1.25 : 1.5;
+    return Math.min(window.devicePixelRatio || 1, cap);
+  }
+
+  private syncBloomParams(): void {
+    if (!this.bloomPass) return;
+    const b = WEATHER_PRESETS[this.weather].bloom;
+    this.bloomPass.strength = this.toggles.bloom && !this.isSoftwareGl ? b.strength : 0;
+    this.bloomPass.radius = b.radius;
+    this.bloomPass.threshold = b.threshold;
+  }
+
+  private shouldUseBloom(): boolean {
+    return (
+      !this.isSoftwareGl &&
+      this.toggles.bloom &&
+      this.composer !== null &&
+      this.bloomPass !== null &&
+      this.bloomPass.strength > 0.001
+    );
   }
 
   private updateCameraVisibility(): void {
@@ -1603,17 +1697,14 @@ export class MonorailEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    // Subtle high-frequency camera rumble scaling with speed^2 and braking (ZERO roll/tilt!)
-    const brakeBoost = this.physics.brake > 0.35 ? 1.55 : 1.0;
-    const shakeAmp =
-      (this.cameraMode === 'cockpit' || this.cameraMode === 'passenger' ? 0.016 : 0.022) *
-      speedRatio *
-      speedRatio *
-      brakeBoost;
-    const shakeX =
-      (Math.sin(this.elapsed * 37.0) + 0.5 * Math.cos(this.elapsed * 61.0)) * shakeAmp;
-    const shakeY =
-      (Math.cos(this.elapsed * 43.0) + 0.4 * Math.sin(this.elapsed * 73.0)) * shakeAmp * 0.85;
+    // Optional gentle slow cabin motion (off by default, no brake boost, ZERO roll/tilt!)
+    let shakeX = 0;
+    let shakeY = 0;
+    if (this.toggles.cameraShake && (this.cameraMode === 'cockpit' || this.cameraMode === 'passenger')) {
+      const shakeAmp = 0.0025 * speedRatio * speedRatio;
+      shakeX = Math.sin(this.elapsed * 1.4) * shakeAmp;
+      shakeY = Math.cos(this.elapsed * 2.1) * shakeAmp * 0.7;
+    }
 
     // Update edge-of-windshield translucent motion streaks above 45 km/h (fade when looking sideways)
     const facingForward = Math.abs(Math.sin(this.lookYaw * 0.5)) < 0.42;
@@ -2246,14 +2337,25 @@ export class MonorailEngine {
         }
       }
     } else {
-      if (wantAccel) {
+      const accelActive = wantAccel || this.throttleHeld;
+      const brakeActive = wantBrake || this.brakeHeld;
+      if (accelActive && !brakeActive) {
         this.physics.emergencyBrake = false;
-        this.physics.throttle = Math.min(1, this.physics.throttle + dt * 1.15);
-        this.physics.brake = Math.max(0, this.physics.brake - dt * 2.2);
-      } else if (wantBrake) {
-        this.physics.throttle = Math.max(0, this.physics.throttle - dt * 2.0);
-        this.physics.brake = Math.min(1, this.physics.brake + dt * 1.5);
+        // Reduce opposite control (brake) to zero first before raising throttle notch
+        if (this.physics.brake > 0) {
+          this.physics.brake = Math.max(0, this.physics.brake - dt * 1.8);
+        } else {
+          this.physics.throttle = Math.min(1, this.physics.throttle + dt * 0.85);
+        }
+      } else if (brakeActive && !accelActive) {
+        // Reduce opposite control (throttle) to zero first before raising brake notch
+        if (this.physics.throttle > 0) {
+          this.physics.throttle = Math.max(0, this.physics.throttle - dt * 1.8);
+        } else {
+          this.physics.brake = Math.min(1, this.physics.brake + dt * 0.95);
+        }
       }
+      // On release: keep current throttle / brake notch!
     }
 
     this.physics = stepTrainPhysics(this.physics, dt, {
@@ -2366,8 +2468,17 @@ export class MonorailEngine {
       this.fpsAccumSec = 0;
     }
 
+    const targetDpr = this.getTargetPixelRatio();
+    if (Math.abs(targetDpr - this.lastPixelRatio) > 0.01) {
+      this.resize();
+    }
+
     this.stepSimulation(dt);
-    this.renderer.render(this.scene, this.camera);
+    if (this.shouldUseBloom() && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);
@@ -2410,6 +2521,8 @@ export class MonorailEngine {
 
   private onBlur = (): void => {
     this.keys.clear();
+    this.throttleHeld = false;
+    this.brakeHeld = false;
   };
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -2447,9 +2560,23 @@ export class MonorailEngine {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     if (w <= 0 || h <= 0) return;
+    const dpr = this.getTargetPixelRatio();
+    this.lastPixelRatio = dpr;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
+    if (this.composer) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(w, h);
+    }
+    if (this.bloomPass) {
+      const bloomScale = this.isMobileDevice ? 0.35 : 0.5;
+      const bw = Math.max(1, Math.floor(w * bloomScale));
+      const bh = Math.max(1, Math.floor(h * bloomScale));
+      this.bloomPass.resolution.set(bw, bh);
+      this.bloomPass.setSize(bw, bh);
+    }
   }
 
   private onResize = (): void => {
@@ -2489,6 +2616,14 @@ export class MonorailEngine {
     this.world?.dispose();
     this.rig?.dispose();
     this.disposeAiTrains();
+    this.bloomPass?.dispose();
+    this.outputPass?.dispose();
+    this.composer?.dispose();
+    this.composerTarget?.dispose();
+    this.bloomPass = null;
+    this.outputPass = null;
+    this.composer = null;
+    this.composerTarget = null;
     this.envTex.dispose();
     this.pmrem.dispose();
     this.renderer.dispose();

@@ -20,6 +20,9 @@ export class TransitAudioEngine {
   private jointPhase = 0;
   private announceSeq = 0;
   private announceTimers: number[] = [];
+  private activeVoiceAudio: HTMLAudioElement | null = null;
+  private bnAvailableClips: Set<string> | null = null;
+  private bnManifestLoading: Promise<void> | null = null;
 
   public unlock(): void {
     if (this.unlocked) {
@@ -149,6 +152,15 @@ export class TransitAudioEngine {
       window.clearTimeout(id);
     }
     this.announceTimers = [];
+    if (this.activeVoiceAudio) {
+      try {
+        this.activeVoiceAudio.pause();
+        this.activeVoiceAudio.src = '';
+      } catch {
+        // noop
+      }
+      this.activeVoiceAudio = null;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
@@ -156,6 +168,90 @@ export class TransitAudioEngine {
         // noop
       }
     }
+  }
+
+  private ensureBanglaManifestLoaded(): Promise<void> {
+    if (this.bnAvailableClips !== null) return Promise.resolve();
+    if (this.bnManifestLoading) return this.bnManifestLoading;
+    this.bnManifestLoading = (async () => {
+      try {
+        const res = await fetch('/assets/voice/bn/manifest.json', { cache: 'no-cache' });
+        if (!res.ok) {
+          this.bnAvailableClips = new Set();
+          return;
+        }
+        const data = (await res.json()) as { available?: unknown };
+        const list = Array.isArray(data.available)
+          ? data.available.filter((f): f is string => typeof f === 'string')
+          : [];
+        this.bnAvailableClips = new Set(list);
+      } catch {
+        this.bnAvailableClips = new Set();
+      }
+    })();
+    return this.bnManifestLoading;
+  }
+
+  /**
+   * Resolves any Bangla announcement string into an ordered queue of pre-recorded MP3
+   * filenames located under public/assets/voice/bn/.
+   */
+  public static resolveBanglaClips(banglaText: string): string[] {
+    const stations: [string, string][] = [
+      ['শাহ আমানত বিমানবন্দর', 'airport'],
+      ['বশিরুজ্জামান চত্বর', 'bashiruzzaman'],
+      ['ফিরিঙ্গি বাজার', 'firingibazar'],
+      ['লালখান বাজার', 'lalkhan'],
+      ['দেওয়ানহাট', 'dewanhat'],
+      ['টাইগার পাস', 'tigerpass'],
+      ['বহদ্দারহাট', 'bahaddarhat'],
+      ['চকবাজার', 'chawkbazar'],
+      ['সিটি গেট', 'citygate'],
+      ['এ.কে. খান', 'akkhan'],
+      ['নিমতলী', 'nimtoli'],
+      ['সদরঘাট', 'sadarghat'],
+      ['অক্সিজেন', 'oxygen'],
+      ['মুরাদপুর', 'muradpur'],
+      ['পাঁচলাইশ', 'panchlaish'],
+      ['আন্দরকিল্লা', 'anderkilla'],
+      ['কোতোয়ালী', 'kotwali'],
+    ];
+    const findStationId = (seg: string): string | null => {
+      for (const [bn, id] of stations) {
+        if (seg.includes(bn)) return id;
+      }
+      return null;
+    };
+
+    const parts = banglaText
+      .split('·')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const clips: string[] = [];
+
+    for (const part of parts) {
+      if (part.includes('স্বাগতম')) {
+        clips.push('welcome_doors_closing.mp3');
+      } else if (part.includes('পরবর্তী স্টেশন')) {
+        const id = findStationId(part);
+        if (id) clips.push(`next_${id}.mp3`);
+      } else if (part.includes('আপনার গন্তব্য')) {
+        const id = findStationId(part);
+        if (id) clips.push(`dest_approaching_${id}.mp3`);
+      } else if (part.includes('পৌঁছে গেছি')) {
+        const id = findStationId(part);
+        if (id) clips.push(`dest_arrived_${id}.mp3`);
+        if (part.includes('সাবধানে নামুন')) clips.push('exit_safely.mp3');
+      } else if (part.includes('এখন') && part.includes('পৌঁছেছে')) {
+        const id = findStationId(part);
+        if (id) clips.push(`arrived_${id}.mp3`);
+        if (part.includes('১০ সেকেন্ড')) clips.push('doors_open_10s.mp3');
+      } else if (part.includes('এই স্টেশন')) {
+        const id = findStationId(part);
+        if (id) clips.push(`arrived_${id}.mp3`);
+      }
+    }
+    return clips;
   }
 
   public playStationChime(): void {
@@ -346,14 +442,12 @@ export class TransitAudioEngine {
     this.cancelAnnouncement();
     const mySeq = this.announceSeq;
     this.playStationChime();
+    void this.ensureBanglaManifestLoaded();
 
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      return;
-    }
-
-    const speakBangla = () => {
+    const speakBanglaFallback = () => {
       if (this.announceSeq !== mySeq || this.muted || this.announcementsMuted) return;
       if (!banglaText || banglaText.trim().length === 0) return;
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
       try {
         const synth = window.speechSynthesis;
         const voices = typeof synth.getVoices === 'function' ? synth.getVoices() : [];
@@ -373,6 +467,46 @@ export class TransitAudioEngine {
         // Ignore speech synthesis errors on unsupported browsers
       }
     };
+
+    const playBanglaClips = (clips: string[], idx: number) => {
+      if (this.announceSeq !== mySeq || this.muted || this.announcementsMuted) return;
+      if (idx >= clips.length) return;
+      const audio = new Audio(`/assets/voice/bn/${clips[idx]}`);
+      audio.volume = 0.88;
+      this.activeVoiceAudio = audio;
+      audio.onended = () => {
+        if (this.activeVoiceAudio === audio) this.activeVoiceAudio = null;
+        const gapId = window.setTimeout(() => playBanglaClips(clips, idx + 1), 160);
+        this.announceTimers.push(gapId);
+      };
+      audio.onerror = () => {
+        if (this.activeVoiceAudio === audio) this.activeVoiceAudio = null;
+        speakBanglaFallback();
+      };
+      audio.play().catch(() => {
+        if (this.activeVoiceAudio === audio) this.activeVoiceAudio = null;
+        speakBanglaFallback();
+      });
+    };
+
+    const speakBangla = () => {
+      if (this.announceSeq !== mySeq || this.muted || this.announcementsMuted) return;
+      if (!banglaText || banglaText.trim().length === 0) return;
+      const clips = TransitAudioEngine.resolveBanglaClips(banglaText);
+      const available = this.bnAvailableClips;
+      if (clips.length > 0 && available && clips.every((c) => available.has(c))) {
+        playBanglaClips(clips, 0);
+        return;
+      }
+      speakBanglaFallback();
+    };
+
+    if (typeof window === 'undefined') return;
+    if (!('speechSynthesis' in window)) {
+      const bnTimer = (window as Window).setTimeout(speakBangla, 420);
+      this.announceTimers.push(bnTimer);
+      return;
+    }
 
     const timerId = window.setTimeout(() => {
       if (this.announceSeq !== mySeq || this.muted || this.announcementsMuted) return;
@@ -396,7 +530,7 @@ export class TransitAudioEngine {
         };
         synth.speak(enUtter);
       } catch {
-        // Ignore speech synthesis errors on unsupported browsers
+        speakBangla();
       }
     }, 380);
     this.announceTimers.push(timerId);

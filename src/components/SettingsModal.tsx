@@ -21,6 +21,8 @@ const TOGGLE_LIST: { key: keyof FeatureToggles; label: string; desc: string }[] 
   { key: 'peakHourMultiplier', label: 'Peak-Hour Demand (1.5x)', desc: 'Rush-hour reward & XP bonus' },
   { key: 'rainWeatherEffects', label: 'Monsoon Rain Effects', desc: 'Falling rain streaks during rain weather' },
   { key: 'dynamicShadows', label: 'Dynamic Shadows', desc: 'Sun shadow projection on viaduct & ground' },
+  { key: 'bloom', label: 'Bloom', desc: 'Subtle glow on lights, headlights & lit windows (auto-off on software WebGL)' },
+  { key: 'cameraShake', label: 'Camera shake', desc: 'Gentle slow cabin motion while moving at speed' },
 ];
 
 export function SettingsModal({

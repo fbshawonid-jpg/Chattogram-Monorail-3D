@@ -61,6 +61,8 @@ export interface FeatureToggles {
   peakHourMultiplier: boolean;
   dynamicShadows: boolean;
   rainWeatherEffects: boolean;
+  bloom: boolean;
+  cameraShake: boolean;
 }
 
 export interface TrainLivery {
@@ -210,4 +212,6 @@ export const DEFAULT_TOGGLES: FeatureToggles = {
   peakHourMultiplier: true,
   dynamicShadows: true,
   rainWeatherEffects: true,
+  bloom: true,
+  cameraShake: false,
 };

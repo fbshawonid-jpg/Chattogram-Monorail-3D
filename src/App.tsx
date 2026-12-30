@@ -111,6 +111,20 @@ export default function App() {
   const [webglError, setWebglError] = useState<string | null>(null);
   const [engineRetry, setEngineRetry] = useState(0);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+  const [showIosHint, setShowIosHint] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const isIphone = /\biPhone\b/i.test(navigator.userAgent);
+    const nav = navigator as Navigator & { standalone?: boolean };
+    const isStandalone =
+      Boolean(nav.standalone) ||
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.matchMedia?.('(display-mode: fullscreen)').matches;
+    try {
+      return isIphone && !isStandalone && localStorage.getItem('ctg_ios_a2hs_dismissed') !== '1';
+    } catch {
+      return false;
+    }
+  });
 
   // Sync body dataset state for testability and game shell transitions
   useEffect(() => {
@@ -248,10 +262,45 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  const enterFullscreenLandscape = () => {
+    try {
+      const root = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void> | void;
+      };
+      const req = root.requestFullscreen?.() ?? root.webkitRequestFullscreen?.();
+      if (req && typeof (req as Promise<void>).catch === 'function') {
+        (req as Promise<void>).catch(() => {});
+      }
+    } catch {
+      // Fail silently if fullscreen is unsupported
+    }
+    try {
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (mode: 'landscape') => Promise<void>;
+      };
+      const lockPromise = orientation?.lock?.('landscape');
+      if (lockPromise && typeof lockPromise.catch === 'function') {
+        lockPromise.catch(() => {});
+      }
+    } catch {
+      // Fail silently if orientation lock is unsupported
+    }
+  };
+
+  const handleDismissIosHint = () => {
+    setShowIosHint(false);
+    try {
+      localStorage.setItem('ctg_ios_a2hs_dismissed', '1');
+    } catch {
+      // Ignore storage failures
+    }
+  };
+
   const handleStart = () => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    enterFullscreenLandscape();
     setActiveModal('none');
     setStopToast(null);
     setTapError(null);
@@ -454,6 +503,8 @@ export default function App() {
           economy={economy}
           onThrottleChange={(v) => engineRef.current?.setThrottle(v)}
           onBrakeChange={(v) => engineRef.current?.setBrake(v)}
+          onThrottleHeldChange={(held) => engineRef.current?.setThrottleHeld(held)}
+          onBrakeHeldChange={(held) => engineRef.current?.setBrakeHeld(held)}
           onEmergencyBrake={() => engineRef.current?.triggerEmergencyBrake()}
           onToggleDoors={() => engineRef.current?.toggleDoorsAction()}
           onHorn={() => engineRef.current?.triggerHorn()}
@@ -610,6 +661,26 @@ export default function App() {
           onSetCamera={(cam) => engineRef.current?.setCameraMode(cam)}
           onClose={() => setActiveModal('none')}
         />
+      )}
+      {/* One-time dismissible iPhone Bangla hint for fullscreen play */}
+      {showIosHint && (
+        <div
+          data-testid="ios-a2hs-hint"
+          className="fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-md bg-[rgba(12,24,30,0.96)] border border-[#2ad1c9]/50 rounded-xl px-3.5 py-2.5 shadow-2xl flex items-center justify-between gap-3 text-xs text-[#e8f6f7]"
+          style={{ bottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+        >
+          <span className="leading-snug">
+            URL বার ছাড়া ফুলস্ক্রিনে খেলতে Safari-এর{' '}
+            <strong className="text-[#6df2eb]">Share &gt; Add to Home Screen</strong> ট্যাপ করুন।
+          </span>
+          <button
+            type="button"
+            onClick={handleDismissIosHint}
+            className="shrink-0 px-2.5 py-1 rounded-md bg-[#0E7C7B] hover:bg-[#129998] text-white font-semibold cursor-pointer"
+          >
+            বুঝেছি
+          </button>
+        </div>
       )}
     </div>
   );

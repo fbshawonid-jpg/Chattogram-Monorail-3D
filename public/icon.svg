@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0b161b"/>
+  <rect x="28" y="28" width="456" height="456" rx="76" fill="#0E7C7B" opacity="0.18"/>
+  <!-- Elevated concrete straddle beam -->
+  <rect x="44" y="346" width="424" height="32" rx="8" fill="#cbd5e1"/>
+  <rect x="226" y="378" width="60" height="84" rx="8" fill="#94a3b8"/>
+  <!-- Sleek Chattogram monorail body -->
+  <path d="M96 320 L96 196 C96 154 130 124 176 124 L318 124 C368 124 416 176 426 266 C428 296 410 320 380 320 Z" fill="#f4f7f8"/>
+  <!-- Teal upper stripe & crimson lower stripe -->
+  <path d="M96 226 L360 226 C384 226 406 238 418 258 L421 268 L96 268 Z" fill="#0E7C7B"/>
+  <rect x="96" y="276" width="322" height="16" rx="4" fill="#c83e4d"/>
+  <!-- Dark curved windshield & cabin windows -->
+  <path d="M324 146 L372 152 C394 170 408 198 412 222 L324 222 Z" fill="#102530"/>
+  <rect x="132" y="160" width="64" height="46" rx="8" fill="#14323f"/>
+  <rect x="212" y="160" width="64" height="46" rx="8" fill="#14323f"/>
+  <!-- Glowing headlight -->
+  <ellipse cx="404" cy="296" rx="14" ry="8" fill="#fef08a"/>
+</svg>
