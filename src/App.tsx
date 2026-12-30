@@ -425,6 +425,10 @@ export default function App() {
     engineRef.current?.setBrakeHeld(held);
   }, []);
 
+  const handleReverseHeld = useCallback((held: boolean) => {
+    engineRef.current?.setReverseHeld(held);
+  }, []);
+
   const handleEmergencyBrake = useCallback(() => engineRef.current?.triggerEmergencyBrake(), []);
   const handleToggleDoors = useCallback(() => engineRef.current?.toggleDoorsAction(), []);
   const handleHorn = useCallback(() => engineRef.current?.triggerHorn(), []);
@@ -548,6 +552,7 @@ export default function App() {
           economy={economy}
           onThrottleHeldChange={handleThrottleHeld}
           onBrakeHeldChange={handleBrakeHeld}
+          onReverseHeldChange={handleReverseHeld}
           onEmergencyBrake={handleEmergencyBrake}
           onToggleDoors={handleToggleDoors}
           onHorn={handleHorn}
@@ -735,7 +740,7 @@ export default function App() {
         <div
           ref={debugRef}
           data-testid="debug-overlay"
-          className="fixed top-2 left-1/2 -translate-x-1/2 z-50 pointer-events-none px-2.5 py-1 rounded bg-black/80 border border-[#2ad1c9]/50 font-mono-num text-[10px] text-[#7ef4ee] whitespace-nowrap"
+          className="fixed top-14 right-3 z-50 pointer-events-none px-2.5 py-1 rounded bg-black/80 border border-[#2ad1c9]/50 font-mono-num text-[10px] text-[#7ef4ee] whitespace-nowrap"
         >
           FPS: -- | Calls: -- | Tris: -- | Geo: -- | DPR: -- | Q: --
         </div>

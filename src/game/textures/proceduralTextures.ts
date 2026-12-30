@@ -356,7 +356,7 @@ export function createLedArrivalBoardTexture(
   return tex;
 }
 
-/** Exterior concourse facade bilingual fascia sign matching reference image 2 */
+/** Exterior white concrete end-wall bilingual station sign matching reference image 3 */
 export function createConcourseFasciaTexture(
   englishName: string,
   banglaName: string,
@@ -364,22 +364,28 @@ export function createConcourseFasciaTexture(
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 768;
-  canvas.height = 160;
+  canvas.height = 192;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#eae7e0';
-  ctx.fillRect(0, 0, 768, 160);
-  ctx.fillStyle = '#0E7C7B';
-  ctx.fillRect(0, 0, 768, 10);
-  ctx.fillRect(0, 150, 768, 10);
+  ctx.fillStyle = '#f1f2ee';
+  ctx.fillRect(0, 0, 768, 192);
+  ctx.strokeStyle = 'rgba(130,138,140,0.32)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(4, 4, 760, 184);
 
-  ctx.fillStyle = '#152026';
+  // Subtle architectural horizontal joint bands
+  ctx.fillStyle = '#0E7C7B';
+  ctx.fillRect(0, 0, 768, 8);
+  ctx.fillRect(0, 184, 768, 8);
+
+  ctx.fillStyle = '#15242b';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '700 46px sans-serif';
-  ctx.fillText(`${banglaName} মনোরেল স্টেশন`, 384, 58);
-  ctx.font = '700 32px Outfit, sans-serif';
-  ctx.fillText(`${englishName.toUpperCase()} MONORAIL STATION`, 384, 114);
+  ctx.font = '700 50px sans-serif';
+  ctx.fillText(`${banglaName} মনোরেল স্টেশন`, 384, 72);
+  ctx.font = '700 33px Outfit, sans-serif';
+  ctx.fillStyle = '#253942';
+  ctx.fillText(`${englishName.toUpperCase()} MONORAIL STATION`, 384, 134);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -435,10 +441,26 @@ export function createPlatformTileTexture(maxAnisotropy = 4): THREE.CanvasTextur
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#dce0e2';
+  ctx.fillStyle = '#cfd4d6';
   ctx.fillRect(0, 0, 256, 256);
 
-  ctx.strokeStyle = 'rgba(130,140,146,0.3)';
+  // Subtle polished grey granite tone variation per tile
+  for (let ty = 0; ty < 4; ty++) {
+    for (let tx = 0; tx < 4; tx++) {
+      const shade = 200 + (((tx * 17 + ty * 31) % 13) - 6) * 2;
+      ctx.fillStyle = `rgb(${shade},${shade + 3},${shade + 4})`;
+      ctx.fillRect(tx * 64 + 1, ty * 64 + 1, 62, 62);
+    }
+  }
+  // Fine granite mineral speckle
+  for (let i = 0; i < 480; i++) {
+    const x = (i * 73) % 256;
+    const y = (i * 137) % 256;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(95,105,112,0.12)' : 'rgba(245,248,250,0.16)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  ctx.strokeStyle = 'rgba(102,112,118,0.42)';
   ctx.lineWidth = 2;
   for (let i = 0; i <= 256; i += 64) {
     ctx.beginPath();
@@ -455,7 +477,7 @@ export function createPlatformTileTexture(maxAnisotropy = 4): THREE.CanvasTextur
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 16);
+  tex.repeat.set(3, 22);
   tex.anisotropy = maxAnisotropy;
   return tex;
 }
@@ -514,27 +536,28 @@ export function createCanopyPanelTexture(maxAnisotropy = 4): THREE.CanvasTexture
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#dfe6e9';
+  ctx.fillStyle = '#9ea6ab';
   ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle brushed aluminum sheen streaks
-  for (let y = 0; y < 256; y += 2) {
-    const v = 220 + Math.floor((Math.random() - 0.5) * 14);
-    ctx.fillStyle = `rgba(${v},${v + 4},${v + 7},0.25)`;
-    ctx.fillRect(0, y, 256, 1);
+  // Crisp corrugated standing-seam grey metal ribs matching Images 1, 2, 3
+  for (let y = 0; y < 256; y += 16) {
+    const grad = ctx.createLinearGradient(0, y, 0, y + 16);
+    grad.addColorStop(0.0, '#6a7278');
+    grad.addColorStop(0.22, '#bcc4c9');
+    grad.addColorStop(0.55, '#a8b0b5');
+    grad.addColorStop(0.84, '#7d868c');
+    grad.addColorStop(1.0, '#5a6268');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, y, 256, 16);
   }
 
-  // Architectural standing-seam cladding joints
-  ctx.strokeStyle = 'rgba(120, 134, 142, 0.35)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i <= 256; i += 64) {
+  // Subtle cross-panel purlin seams
+  ctx.strokeStyle = 'rgba(72, 80, 86, 0.45)';
+  ctx.lineWidth = 3;
+  for (let x = 0; x <= 256; x += 128) {
     ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, 256);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(256, i);
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 256);
     ctx.stroke();
   }
 
@@ -542,10 +565,41 @@ export function createCanopyPanelTexture(maxAnisotropy = 4): THREE.CanvasTexture
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 10);
+  tex.repeat.set(3, 12);
   tex.anisotropy = maxAnisotropy;
   return tex;
 }
+
+/** Louvred upper metallic side wall slats with open daylight slots matching Images 1 & 2 */
+export function createLouverWallTexture(maxAnisotropy = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, 256, 128);
+  // Horizontal aluminium louvre blades with open ventilation gaps
+  for (let y = 4; y < 128; y += 16) {
+    ctx.fillStyle = '#adb6bc';
+    ctx.fillRect(0, y, 256, 8);
+    ctx.fillStyle = '#687279';
+    ctx.fillRect(0, y + 6, 256, 3);
+  }
+  // Vertical slim mullion frames
+  ctx.fillStyle = '#8b959c';
+  for (let x = 0; x <= 256; x += 64) {
+    ctx.fillRect(x - 2, 0, 5, 128);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(16, 1);
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
 
 export function createCabinLedStripTexture(
   stations: { name: string }[],
@@ -596,21 +650,30 @@ export function createDestinationSignTexture(
   canvas.width = 512;
   canvas.height = 96;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#081014';
+  ctx.fillStyle = '#090b0d';
   ctx.fillRect(0, 0, 512, 96);
 
-  ctx.fillStyle = '#0E7C7B';
-  ctx.fillRect(10, 14, 78, 68);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '800 36px Outfit, sans-serif';
+  // Subtle LED bezel border
+  ctx.strokeStyle = '#283238';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(3, 3, 506, 90);
+
+  // Crisp glowing orange LED dot-matrix readout matching Image 1
+  ctx.fillStyle = '#ff981a';
+  ctx.shadowColor = '#ff7b00';
+  ctx.shadowBlur = 10;
+  ctx.font = '700 40px JetBrains Mono, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(lineCode, 49, 49);
+  const label = `${lineCode} · ${destination.toUpperCase().slice(0, 14)}`;
+  ctx.fillText(label, 256, 49);
+  ctx.shadowBlur = 0;
 
-  ctx.fillStyle = '#ffd166';
-  ctx.font = '700 36px JetBrains Mono, monospace';
-  ctx.textAlign = 'left';
-  ctx.fillText(destination.toUpperCase().slice(0, 18), 104, 49);
+  // Faint LED matrix scanline overlay
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  for (let y = 0; y < 96; y += 6) {
+    ctx.fillRect(0, y, 512, 2);
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -885,4 +948,213 @@ export function drawCockpitDashboard(
   ctx.font = '700 20px Outfit, sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText(`SIGNAL: ${sigLabel}`, 778, 247);
+}
+
+/**
+ * Generates a crisp 1024x1024 UV-mapped front nose livery texture matching Image 1:
+ * smooth glossy white body, sweeping teal U-shaped face mask framing a large
+ * dark rounded-trapezoid panoramic windscreen, thin red accent stripe, slate grey
+ * lower apron skirt, and dark recessed coupler cavity.
+ *
+ * UV convention on buildLoftedNoseGeometry:
+ *   u = 0.5 + atan2(x, |z|) / PI   (0 = left flank, 0.5 = front center, 1 = right flank)
+ *   v = (y - 0.68) / (3.74 - 0.68) (0 = bottom skirt -> canvas y=1024, 1 = roof -> canvas y=0)
+ */
+export function createMonorailNoseTexture(
+  bodyHex = '#f4f7f8',
+  primaryHex = '#0E7C7B',
+  accentHex = '#c8343a'
+): THREE.CanvasTexture {
+  const S = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext('2d')!;
+
+  const toY = (worldY: number) => S - ((worldY - 0.68) / (3.74 - 0.68)) * S;
+
+  // 1. Clean glossy white base body
+  ctx.fillStyle = bodyHex;
+  ctx.fillRect(0, 0, S, S);
+
+  // 2. Dark slate grey lower apron skirt wrapping continuously along bottom & nose chin
+  ctx.fillStyle = '#4e5a62';
+  ctx.beginPath();
+  ctx.moveTo(0, S);
+  ctx.lineTo(0, toY(1.06));
+  ctx.quadraticCurveTo(S * 0.25, toY(1.08), S * 0.36, toY(1.02));
+  ctx.lineTo(S * 0.64, toY(1.02));
+  ctx.quadraticCurveTo(S * 0.75, toY(1.08), S, toY(1.06));
+  ctx.lineTo(S, S);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle dark trim edge at bottom lip of side wall matching carriage lowerBand
+  ctx.fillStyle = '#1f282e';
+  ctx.fillRect(0, toY(0.92), S * 0.14, toY(0.68) - toY(0.92));
+  ctx.fillRect(S * 0.86, toY(0.92), S * 0.14, toY(0.68) - toY(0.92));
+
+  // 3. Sweeping teal lower side band rising smoothly into the front U-mask cheeks (Image 1!)
+  ctx.fillStyle = primaryHex;
+  // Roof brow teal cap sweeping smoothly forward above the windscreen
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(S, 0);
+  ctx.lineTo(S, toY(3.56));
+  ctx.bezierCurveTo(S * 0.86, toY(3.54), S * 0.82, toY(3.38), S * 0.76, toY(2.85));
+  ctx.bezierCurveTo(S * 0.74, toY(2.12), S * 0.66, toY(1.62), S * 0.5, toY(1.56));
+  ctx.bezierCurveTo(S * 0.34, toY(1.62), S * 0.26, toY(2.12), S * 0.24, toY(2.85));
+  ctx.bezierCurveTo(S * 0.18, toY(3.38), S * 0.14, toY(3.54), 0, toY(3.56));
+  ctx.closePath();
+  ctx.fill();
+
+  // Teal lower side stripes seamlessly matching carriage tStripe (y=1.43..1.65) curving into nose chin
+  ctx.fillStyle = primaryHex;
+  // Left cheek sweep
+  ctx.beginPath();
+  ctx.moveTo(0, toY(1.64));
+  ctx.lineTo(S * 0.15, toY(1.64));
+  ctx.bezierCurveTo(S * 0.24, toY(1.64), S * 0.3, toY(1.36), S * 0.42, toY(1.2));
+  ctx.lineTo(S * 0.58, toY(1.2));
+  ctx.bezierCurveTo(S * 0.7, toY(1.36), S * 0.76, toY(1.64), S * 0.85, toY(1.64));
+  ctx.lineTo(S, toY(1.64));
+  ctx.lineTo(S, toY(1.02));
+  ctx.lineTo(0, toY(1.02));
+  ctx.closePath();
+  ctx.fill();
+
+  // Clean white bumper shield floating smoothly across the lower front face (Image 1's iconic white smile!)
+  ctx.fillStyle = bodyHex;
+  ctx.beginPath();
+  ctx.moveTo(S * 0.18, toY(2.38));
+  ctx.bezierCurveTo(S * 0.22, toY(1.52), S * 0.34, toY(1.22), S * 0.5, toY(1.2));
+  ctx.bezierCurveTo(S * 0.66, toY(1.22), S * 0.78, toY(1.52), S * 0.82, toY(2.38));
+  ctx.bezierCurveTo(S * 0.8, toY(1.88), S * 0.68, toY(1.58), S * 0.5, toY(1.55));
+  ctx.bezierCurveTo(S * 0.32, toY(1.58), S * 0.2, toY(1.88), S * 0.18, toY(2.38));
+  ctx.closePath();
+  ctx.fill();
+
+  // Re-paint crisp white upper side cheeks sweeping down neatly behind the teal face mask
+  ctx.fillStyle = bodyHex;
+  ctx.beginPath();
+  ctx.moveTo(0, toY(3.52));
+  ctx.lineTo(S * 0.13, toY(3.52));
+  ctx.bezierCurveTo(S * 0.2, toY(3.4), S * 0.2, toY(2.38), S * 0.24, toY(1.78));
+  ctx.bezierCurveTo(S * 0.21, toY(1.68), S * 0.12, toY(1.65), 0, toY(1.65));
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(S, toY(3.52));
+  ctx.lineTo(S * 0.87, toY(3.52));
+  ctx.bezierCurveTo(S * 0.8, toY(3.4), S * 0.8, toY(2.38), S * 0.76, toY(1.78));
+  ctx.bezierCurveTo(S * 0.79, toY(1.68), S * 0.88, toY(1.65), S, toY(1.65));
+  ctx.closePath();
+  ctx.fill();
+
+  // Soft white lower front cheek rounding connecting side cheeks seamlessly to white bumper smile
+  ctx.fillStyle = bodyHex;
+  ctx.beginPath();
+  ctx.moveTo(S * 0.22, toY(1.72));
+  ctx.quadraticCurveTo(S * 0.32, toY(1.36), S * 0.5, toY(1.34));
+  ctx.quadraticCurveTo(S * 0.68, toY(1.36), S * 0.78, toY(1.72));
+  ctx.lineTo(S * 0.76, toY(2.12));
+  ctx.quadraticCurveTo(S * 0.66, toY(1.76), S * 0.5, toY(1.72));
+  ctx.quadraticCurveTo(S * 0.34, toY(1.76), S * 0.24, toY(2.12));
+  ctx.closePath();
+  ctx.fill();
+
+  // 4. Thin crisp crimson accent stripe lining carriage & front chin curve (Image 1!)
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = 18;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, toY(1.69));
+  ctx.lineTo(S * 0.14, toY(1.69));
+  ctx.bezierCurveTo(S * 0.22, toY(1.69), S * 0.26, toY(1.4), S * 0.34, toY(1.18));
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(S, toY(1.69));
+  ctx.lineTo(S * 0.86, toY(1.69));
+  ctx.bezierCurveTo(S * 0.78, toY(1.69), S * 0.74, toY(1.4), S * 0.66, toY(1.18));
+  ctx.stroke();
+
+  // Subtle horizontal red accent ribbon along the lower front apron edge
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.moveTo(S * 0.2, toY(1.16));
+  ctx.quadraticCurveTo(S * 0.5, toY(1.06), S * 0.8, toY(1.16));
+  ctx.stroke();
+
+  // 5. Large glossy black rounded-trapezoid panoramic windscreen inside teal U-frame!
+  const drawWindscreenPath = (inset: number) => {
+    const topY = toY(3.38) + inset;
+    const botY = toY(1.88) - inset;
+    const botDipY = toY(1.76) - inset;
+    ctx.beginPath();
+    ctx.moveTo(S * 0.33 + inset, topY);
+    ctx.lineTo(S * 0.67 - inset, topY);
+    ctx.quadraticCurveTo(S * 0.74 - inset, topY, S * 0.73 - inset, topY + 70);
+    ctx.lineTo(S * 0.68 - inset, botY - 46);
+    ctx.quadraticCurveTo(S * 0.66 - inset, botY, S * 0.5, botDipY);
+    ctx.quadraticCurveTo(S * 0.34 + inset, botY, S * 0.32 + inset, botY - 46);
+    ctx.lineTo(S * 0.27 + inset, topY + 70);
+    ctx.quadraticCurveTo(S * 0.26 + inset, topY, S * 0.33 + inset, topY);
+    ctx.closePath();
+  };
+
+  // Outer matte rubber bezel
+  drawWindscreenPath(-10);
+  ctx.fillStyle = '#0e171c';
+  ctx.fill();
+
+  // Deep reflective tinted glass interior
+  drawWindscreenPath(8);
+  const gGrad = ctx.createLinearGradient(0, toY(3.38), 0, toY(1.76));
+  gGrad.addColorStop(0, '#09151c');
+  gGrad.addColorStop(0.28, '#0f2633');
+  gGrad.addColorStop(0.75, '#0a1c26');
+  gGrad.addColorStop(1, '#061016');
+  ctx.fillStyle = gGrad;
+  ctx.fill();
+
+  // Soft diagonal sky sheen inside windscreen glass
+  ctx.save();
+  drawWindscreenPath(10);
+  ctx.clip();
+  const sGrad = ctx.createLinearGradient(S * 0.28, toY(3.35), S * 0.68, toY(2.2));
+  sGrad.addColorStop(0, 'rgba(180,225,240,0.0)');
+  sGrad.addColorStop(0.45, 'rgba(200,235,245,0.16)');
+  sGrad.addColorStop(0.55, 'rgba(220,245,255,0.22)');
+  sGrad.addColorStop(0.68, 'rgba(180,225,240,0.0)');
+  ctx.fillStyle = sGrad;
+  ctx.fillRect(S * 0.24, toY(3.45), S * 0.52, toY(1.7) - toY(3.45));
+  ctx.restore();
+
+  // 6. Dark recessed lower coupler pocket on the front bumper
+  ctx.fillStyle = '#0b1014';
+  const cx = S * 0.43;
+  const cy = toY(1.16);
+  const cw = S * 0.14;
+  const ch = toY(0.76) - toY(1.16);
+  ctx.fillRect(cx, cy, cw, ch);
+  ctx.strokeStyle = '#334048';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(cx, cy, cw, ch);
+
+  // Subtle side cab windows for realism on the rear flanks of the nose
+  ctx.fillStyle = '#122834';
+  ctx.fillRect(S * 0.015, toY(3.04), S * 0.11, toY(1.86) - toY(3.04));
+  ctx.fillRect(S * 0.875, toY(3.04), S * 0.11, toY(1.86) - toY(3.04));
+  ctx.strokeStyle = '#1e282e';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(S * 0.015, toY(3.04), S * 0.11, toY(1.86) - toY(3.04));
+  ctx.strokeRect(S * 0.875, toY(3.04), S * 0.11, toY(1.86) - toY(3.04));
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.flipY = true;
+  tex.anisotropy = 4;
+  return tex;
 }

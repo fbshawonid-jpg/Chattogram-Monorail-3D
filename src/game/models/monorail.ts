@@ -5,6 +5,7 @@ import {
   createCabinLedStripTexture,
   createCockpitDashboardTexture,
   createDestinationSignTexture,
+  createMonorailNoseTexture,
 } from '../textures/proceduralTextures';
 
 export const CAR_LENGTH = 12.2;
@@ -57,6 +58,53 @@ export interface MonorailRig {
  * (inspired by Alstom Innovia / Hitachi monorail end-caps) tapering gracefully
  * along Z from a full rounded carriage cross-section to a sleek raked prow.
  */
+/**
+ * Evaluates a point on the sleek blunt-rounded Chattogram monorail nose shell (Image 1).
+ *   s in [-1, 1]: left flank (-1) -> broad front center (0) -> right flank (+1)
+ *   t in [0, 1]:  bottom apron (0, y=0.68) -> roof cap (1, y=3.74)
+ */
+function sampleMonorailNosePoint(
+  halfW: number,
+  yBottom: number,
+  yTop: number,
+  length: number,
+  isFront: boolean,
+  s: number,
+  t: number
+): [number, number, number] {
+  const dir = isFront ? -1 : 1;
+
+  // Centerline profile along height: rounded vertical bumper chin, sleek raked windscreen, smooth roof brow
+  let zCenter: number;
+  if (t < 0.24) {
+    // Broad lower bumper curving smoothly forward to nose apex
+    const k = t / 0.24;
+    zCenter = length * (0.86 + 0.14 * Math.sin(k * Math.PI * 0.5));
+  } else if (t < 0.84) {
+    // Sleek panoramic windshield rake sweeping back smoothly
+    const k = (t - 0.24) / 0.6;
+    zCenter = length * (1.0 - 0.44 * Math.pow(k, 1.15));
+  } else {
+    // Smoothly rounded upper forehead/roof brow curving back into carriage ceiling
+    const k = (t - 0.84) / 0.16;
+    zCenter = length * (0.56 - 0.42 * Math.pow(k, 1.65));
+  }
+
+  // Slight gentle shoulder taper toward the roof
+  const xMax = halfW * (1.0 - 0.13 * Math.pow(Math.max(0, t - 0.35) / 0.65, 1.8));
+  const absS = Math.abs(s);
+  const px = Math.sign(s) * Math.pow(absS, 0.72) * xMax;
+  const py = yBottom + t * (yTop - yBottom);
+  const planCurve = Math.pow(Math.max(0, 1.0 - Math.pow(absS, 2.55)), 0.4);
+  const pz = dir * zCenter * planCurve;
+
+  return [px, py, pz];
+}
+
+/**
+ * Generates a single watertight, smooth, UV-mapped sculpted nose shell matching Image 1.
+ * UV maps (u, v) = (0.5 + s * 0.5, t) cleanly onto createMonorailNoseTexture — zero z-fighting!
+ */
 function buildLoftedNoseGeometry(
   halfW: number,
   yBottom: number,
@@ -64,193 +112,69 @@ function buildLoftedNoseGeometry(
   length: number,
   isFront: boolean
 ): THREE.BufferGeometry {
-  const dir = isFront ? -1 : 1;
-  const zSteps = 18;
-  const ringSegs = 28;
+  const sSteps = 32;
+  const tSteps = 22;
   const positions: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
 
-  const getSuperPoint = (angle: number, w: number, yB: number, yT: number): [number, number] => {
-    const cy = (yB + yT) * 0.5;
-    const h = (yT - yB) * 0.5;
-    const c = Math.cos(angle);
-    const s = Math.sin(angle);
-    // Crisp rounded-rectangle superellipse (exponent 0.58)
-    const exp = s > 0 ? 0.68 : 0.45;
-    const x = Math.sign(c) * Math.pow(Math.abs(c), 0.55) * w;
-    const y = cy + Math.sign(s) * Math.pow(Math.abs(s), exp) * h;
-    return [x, y];
-  };
-
-  for (let zi = 0; zi <= zSteps; zi++) {
-    const u = zi / zSteps; // 0 = bulkhead join, 1 = nose tip
-    // Smooth cosine taper for width
-    const wScale = Math.max(0.06, Math.cos(u * Math.PI * 0.5) * 0.92 + 0.08 * (1 - u));
-    // Aerodynamic raked top profile dropping swiftly forward for panoramic windshield
-    const yT = yTop - Math.pow(u, 1.55) * (yTop - (yBottom + 0.42));
-    // Slight upward chin curve near tip
-    const yB = yBottom + Math.pow(u, 2.2) * 0.34;
-    // Slight rounded forward push at mid-height
-    const zBase = dir * u * length;
-
-    for (let ri = 0; ri <= ringSegs; ri++) {
-      const a = (ri / ringSegs) * Math.PI * 2;
-      const [px, py] = getSuperPoint(a, halfW * wScale, yB, yT);
-      // Add subtle forward bullet curvature across X so nose reads sleekly from 3/4 angles
-      const noseCurve = dir * (1 - Math.pow(Math.abs(px / Math.max(halfW, 0.01)), 2)) * u * 0.32;
-      // Rake upper windshield face backward slightly near top
-      const rakeOff = -dir * Math.pow(Math.max(0, (py - yBottom) / (yTop - yBottom)), 1.6) * Math.pow(u, 1.2) * 0.62;
-      positions.push(px, py, zBase + noseCurve + rakeOff);
+  for (let ti = 0; ti <= tSteps; ti++) {
+    const t = ti / tSteps;
+    for (let si = 0; si <= sSteps; si++) {
+      const s = -1 + (si / sSteps) * 2;
+      const [px, py, pz] = sampleMonorailNosePoint(halfW, yBottom, yTop, length, isFront, s, t);
+      positions.push(px, py, pz);
+      uvs.push(0.5 + s * 0.5, t);
     }
   }
 
-  const stride = ringSegs + 1;
-  for (let zi = 0; zi < zSteps; zi++) {
-    for (let ri = 0; ri < ringSegs; ri++) {
-      const a = zi * stride + ri;
+  const stride = sSteps + 1;
+  for (let ti = 0; ti < tSteps; ti++) {
+    for (let si = 0; si < sSteps; si++) {
+      const a = ti * stride + si;
       const b = a + 1;
       const c = a + stride;
       const d = c + 1;
-      // Verified outward normal winding via right-hand rule:
-      // For isFront (dir=-1), (c-a)≈-Z and (b-a)≈+Y at +X side => (d-a)×(b-a) points +X (OUTWARD).
       if (isFront) {
-        indices.push(a, d, b, a, c, d);
+        indices.push(a, c, b, b, c, d);
       } else {
-        indices.push(a, b, d, a, d, c);
+        indices.push(a, b, c, b, d, c);
       }
+    }
+  }
+
+  // Close top roof cap cleanly (t = 1) so no gap shows from overhead/chase angles
+  const roofCenterIdx = positions.length / 3;
+  positions.push(0, yTop, 0);
+  uvs.push(0.5, 0.99);
+  const topRow = tSteps * stride;
+  for (let si = 0; si < sSteps; si++) {
+    const a = topRow + si;
+    const b = a + 1;
+    if (isFront) {
+      indices.push(a, roofCenterIdx, b);
+    } else {
+      indices.push(a, b, roofCenterIdx);
+    }
+  }
+
+  // Close bottom apron underside cleanly (t = 0)
+  const botCenterIdx = positions.length / 3;
+  positions.push(0, yBottom, 0);
+  uvs.push(0.5, 0.01);
+  for (let si = 0; si < sSteps; si++) {
+    const a = si;
+    const b = a + 1;
+    if (isFront) {
+      indices.push(a, b, botCenterIdx);
+    } else {
+      indices.push(a, botCenterIdx, b);
     }
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Generates a flush curved livery ribbon or visor patch tightly conformed to the exact
- * lofted aerodynamic nose surface between uStart..uEnd and angleStart..angleEnd.
- */
-function buildNoseBandGeometry(
-  halfW: number,
-  yBottom: number,
-  yTop: number,
-  length: number,
-  isFront: boolean,
-  uStart: number,
-  uEnd: number,
-  aStart: number,
-  aEnd: number,
-  scaleOut = 1.012
-): THREE.BufferGeometry {
-  const dir = isFront ? -1 : 1;
-  const uSteps = 12;
-  const aSteps = 6;
-  const positions: number[] = [];
-  const indices: number[] = [];
-
-  for (let ui = 0; ui <= uSteps; ui++) {
-    const u = uStart + (ui / uSteps) * (uEnd - uStart);
-    const wScale = Math.max(0.06, Math.cos(u * Math.PI * 0.5) * 0.92 + 0.08 * (1 - u));
-    const yT = yTop - Math.pow(u, 1.55) * (yTop - (yBottom + 0.42));
-    const yB = yBottom + Math.pow(u, 2.2) * 0.34;
-    const zBase = dir * u * length;
-    const cy = (yB + yT) * 0.5;
-    const h = (yT - yB) * 0.5;
-
-    for (let ai = 0; ai <= aSteps; ai++) {
-      const a = aStart + (ai / aSteps) * (aEnd - aStart);
-      const c = Math.cos(a);
-      const s = Math.sin(a);
-      const exp = s > 0 ? 0.68 : 0.45;
-      const px = Math.sign(c) * Math.pow(Math.abs(c), 0.55) * halfW * wScale * scaleOut;
-      const py = cy + Math.sign(s) * Math.pow(Math.abs(s), exp) * h * scaleOut;
-      const noseCurve = dir * (1 - Math.pow(Math.abs(px / Math.max(halfW, 0.01)), 2)) * u * 0.32;
-      const rakeOff = -dir * Math.pow(Math.max(0, (py - yBottom) / (yTop - yBottom)), 1.6) * Math.pow(u, 1.2) * 0.62;
-      positions.push(px, py, zBase + noseCurve + rakeOff + dir * 0.022);
-    }
-  }
-
-  const stride = aSteps + 1;
-  for (let ui = 0; ui < uSteps; ui++) {
-    for (let ai = 0; ai < aSteps; ai++) {
-      const a = ui * stride + ai;
-      const b = a + 1;
-      const c = a + stride;
-      const d = c + 1;
-      if (isFront) {
-        indices.push(a, d, b, a, c, d);
-      } else {
-        indices.push(a, b, d, a, d, c);
-      }
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Generates a flush curved wrap-around panoramic windshield shell conformed
- * tightly to the raked aerodynamic nose slope.
- */
-function buildCurvedWindshieldGeometry(
-  halfW: number,
-  yBottom: number,
-  yTop: number,
-  length: number,
-  isFront: boolean
-): THREE.BufferGeometry {
-  const dir = isFront ? -1 : 1;
-  const uSteps = 8;
-  const aSteps = 16;
-  const positions: number[] = [];
-  const indices: number[] = [];
-
-  for (let ui = 0; ui <= uSteps; ui++) {
-    // Span windshield cleanly across middle-upper raked nose slope (u: 0.24..0.76)
-    const u = 0.24 + (ui / uSteps) * 0.52;
-    const wScale = Math.max(0.06, Math.cos(u * Math.PI * 0.5) * 0.92 + 0.08 * (1 - u));
-    const yT = yTop - Math.pow(u, 1.55) * (yTop - (yBottom + 0.42));
-    const yB = yBottom + Math.pow(u, 2.2) * 0.34;
-    const zBase = dir * u * length;
-
-    for (let ai = 0; ai <= aSteps; ai++) {
-      // Wrap across upper front arc (+0.14π to +0.86π)
-      const a = Math.PI * (0.14 + (ai / aSteps) * 0.72);
-      const cy = (yB + yT) * 0.5;
-      const h = (yT - yB) * 0.5;
-      const c = Math.cos(a);
-      const s = Math.sin(a);
-      const px = Math.sign(c) * Math.pow(Math.abs(c), 0.55) * halfW * wScale * 1.018;
-      const py = cy + Math.sign(s) * Math.pow(Math.abs(s), 0.68) * h * 1.012;
-      const noseCurve = dir * (1 - Math.pow(Math.abs(px / Math.max(halfW, 0.01)), 2)) * u * 0.32;
-      const rakeOff = -dir * Math.pow(Math.max(0, (py - yBottom) / (yTop - yBottom)), 1.6) * Math.pow(u, 1.2) * 0.62;
-      positions.push(px, py, zBase + noseCurve + rakeOff + dir * 0.045);
-    }
-  }
-
-  const stride = aSteps + 1;
-  for (let ui = 0; ui < uSteps; ui++) {
-    for (let ai = 0; ai < aSteps; ai++) {
-      const a = ui * stride + ai;
-      const b = a + 1;
-      const c = a + stride;
-      const d = c + 1;
-      if (isFront) {
-        indices.push(a, d, b, a, c, d);
-      } else {
-        indices.push(a, b, d, a, d, c);
-      }
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -350,6 +274,12 @@ export function buildMonorailRig(
     metalness: 0.42,
   });
 
+  const lowerSkirtMat = new THREE.MeshStandardMaterial({
+    color: 0x525d64,
+    roughness: 0.48,
+    metalness: 0.28,
+  });
+
   const seatMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(initialLivery.seatHex),
     roughness: 0.48,
@@ -397,6 +327,20 @@ export function buildMonorailRig(
 
   const ledStripMat = new THREE.MeshBasicMaterial({ color: 0xedfbf9 });
 
+  let noseTex = createMonorailNoseTexture(
+    initialLivery.bodyHex,
+    initialLivery.primaryHex,
+    initialLivery.accentHex
+  );
+  const noseHullMat = new THREE.MeshPhysicalMaterial({
+    map: noseTex,
+    roughness: 0.16,
+    metalness: 0.12,
+    clearcoat: 0.96,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.35,
+  });
+
   const destTex = createDestinationSignTexture(
     routeMeta?.lineCode ?? 'L1',
     routeMeta?.destination ?? 'AIRPORT'
@@ -412,6 +356,7 @@ export function buildMonorailRig(
     darkMetalMat,
     doorFrameMat,
     hvacMat,
+    lowerSkirtMat,
     seatMat,
     whiteSeatMat,
     steelPoleMat,
@@ -420,6 +365,8 @@ export function buildMonorailRig(
     floorMat,
     roofInteriorMat,
     ledStripMat,
+    noseTex,
+    noseHullMat,
     destTex,
     destMat
   );
@@ -567,124 +514,105 @@ export function buildMonorailRig(
     }
   };
 
-  // Build sleek aerodynamic lofted nose/tail unit
+  // Build sleek blunt-rounded UV-mapped nose/tail unit matching Image 1 (zero z-fighting!)
   const buildAerodynamicNose = (isFront: boolean): THREE.Group => {
     const g = new THREE.Group();
     const dir = isFront ? -1 : 1;
-    const noseLen = 2.85;
+    const noseLen = 2.08;
 
     const hullGeo = buildLoftedNoseGeometry(hw, 0.68, 3.74, noseLen, isFront);
-    const visorGeo = buildCurvedWindshieldGeometry(hw, 0.68, 3.74, noseLen, isFront);
-    disposables.push(hullGeo, visorGeo);
+    disposables.push(hullGeo);
 
-    const hull = new THREE.Mesh(hullGeo, bodyMat);
+    const hull = new THREE.Mesh(hullGeo, noseHullMat);
     hull.castShadow = true;
     hull.receiveShadow = true;
     g.add(hull);
 
-    // Flush curved dark-tinted panoramic windshield with subtle specular sheen
-    const visor = new THREE.Mesh(visorGeo, visorMat);
-    g.add(visor);
+    // Visible resting exterior diagonal wiper blade flush against the black windscreen glass (Image 1!)
+    const [wx, wy, wz] = sampleMonorailNosePoint(hw, 0.68, 3.74, noseLen, isFront, -0.14, 0.56);
+    const extWiper = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.92, 0.026), darkMetalMat);
+    extWiper.position.set(wx, wy, wz + dir * 0.028);
+    extWiper.rotation.x = dir * 0.42;
+    extWiper.rotation.z = -0.34;
+    g.add(extWiper);
 
-    // Subtle interior cockpit silhouette visible behind front glass
-    const dashSil = new THREE.Mesh(
-      new THREE.BoxGeometry(1.85, 0.42, 0.65),
-      darkMetalMat
-    );
-    dashSil.position.set(0, 1.95, dir * 1.15);
-    g.add(dashSil);
-
-    // Helper to evaluate the exact lofted nose surface position for flush details
-    const sampleNosePoint = (u: number, a: number, push = 1.015): [number, number, number] => {
-      const wScale = Math.max(0.06, Math.cos(u * Math.PI * 0.5) * 0.92 + 0.08 * (1 - u));
-      const yT = 3.74 - Math.pow(u, 1.55) * (3.74 - (0.68 + 0.42));
-      const yB = 0.68 + Math.pow(u, 2.2) * 0.34;
-      const cy = (yB + yT) * 0.5;
-      const h = (yT - yB) * 0.5;
-      const c = Math.cos(a);
-      const s = Math.sin(a);
-      const exp = s > 0 ? 0.68 : 0.45;
-      const px = Math.sign(c) * Math.pow(Math.abs(c), 0.55) * hw * wScale * push;
-      const py = cy + Math.sign(s) * Math.pow(Math.abs(s), exp) * h * push;
-      const noseCurve = dir * (1 - Math.pow(Math.abs(px / Math.max(hw, 0.01)), 2)) * u * 0.32;
-      const rakeOff = -dir * Math.pow(Math.max(0, (py - 0.68) / (3.74 - 0.68)), 1.6) * Math.pow(u, 1.2) * 0.62;
-      return [px, py, dir * u * noseLen + noseCurve + rakeOff + dir * 0.02];
-    };
-
-    // Flowing curved teal & crimson side livery ribbons conformed flush to nose shell
-    const tealRibbonR = buildNoseBandGeometry(hw, 0.68, 3.74, noseLen, isFront, 0.0, 0.86, -0.34 * Math.PI, -0.14 * Math.PI, 1.012);
-    const tealRibbonL = buildNoseBandGeometry(hw, 0.68, 3.74, noseLen, isFront, 0.0, 0.86, 1.14 * Math.PI, 1.34 * Math.PI, 1.012);
-    const redRibbonR = buildNoseBandGeometry(hw, 0.68, 3.74, noseLen, isFront, 0.0, 0.84, -0.14 * Math.PI, -0.08 * Math.PI, 1.015);
-    const redRibbonL = buildNoseBandGeometry(hw, 0.68, 3.74, noseLen, isFront, 0.0, 0.84, 1.08 * Math.PI, 1.14 * Math.PI, 1.015);
-    // Sleek wrap-around teal chin band across the prow bottom
-    const chinBandGeo = buildNoseBandGeometry(hw, 0.68, 3.74, noseLen, isFront, 0.62, 0.94, 1.22 * Math.PI, 1.78 * Math.PI, 1.016);
-    disposables.push(tealRibbonR, tealRibbonL, redRibbonR, redRibbonL, chinBandGeo);
-
-    g.add(new THREE.Mesh(tealRibbonR, primaryMat));
-    g.add(new THREE.Mesh(tealRibbonL, primaryMat));
-    g.add(new THREE.Mesh(redRibbonR, accentMat));
-    g.add(new THREE.Mesh(redRibbonL, accentMat));
-    g.add(new THREE.Mesh(chinBandGeo, primaryMat));
-
-    // Sleek swept-back angled LED headlight blades (front) or crimson taillight blades (rear)
+    // Sleek slim slanted LED headlight blades (front) or crimson taillight blades (rear), strictly flush to cheek tangent
     for (const side of [-1, 1]) {
-      const aLamp = side === 1 ? -0.18 * Math.PI : 1.18 * Math.PI;
-      const [lx, ly, lz] = sampleNosePoint(0.7, aLamp, 0.985);
+      const sLamp = side * 0.42;
+      const tLamp = 0.35;
+      const [lx, ly, lz] = sampleMonorailNosePoint(hw, 0.68, 3.74, noseLen, isFront, sLamp, tLamp);
+      const [lx2, , lz2] = sampleMonorailNosePoint(hw, 0.68, 3.74, noseLen, isFront, sLamp + 0.04, tLamp);
+      const tx = lx2 - lx;
+      const tz = lz2 - lz;
+      const tLen = Math.hypot(tx, tz) || 1;
+      const ux = tx / tLen;
+      const uz = tz / tLen;
+      // Outward horizontal normal facing away from carriage interior
+      const nx = isFront ? uz : -uz;
+      const nz = isFront ? -ux : ux;
+      const yaw = Math.atan2(nx, nz);
+
       const lampHousing = new THREE.Mesh(
-        new THREE.BoxGeometry(0.56, 0.115, 0.09),
+        new THREE.BoxGeometry(0.42, 0.082, 0.055),
         darkMetalMat
       );
-      lampHousing.position.set(lx, ly + 0.03, lz);
-      lampHousing.rotation.y = side * dir * -0.48;
-      lampHousing.rotation.z = side * -0.18;
+      lampHousing.position.set(lx + nx * 0.012, ly, lz + nz * 0.012);
+      lampHousing.rotation.order = 'YXZ';
+      lampHousing.rotation.y = yaw;
+      lampHousing.rotation.z = side * (isFront ? -0.24 : 0.24);
       g.add(lampHousing);
 
       const lamp = new THREE.Mesh(
-        new THREE.BoxGeometry(0.48, 0.058, 0.075),
+        new THREE.BoxGeometry(0.35, 0.042, 0.04),
         isFront ? headlightMat : taillightMat
       );
-      lamp.position.set(lx, ly + 0.03, lz + dir * 0.034);
-      lamp.rotation.y = side * dir * -0.48;
-      lamp.rotation.z = side * -0.18;
+      lamp.position.set(lx + nx * 0.026, ly, lz + nz * 0.026);
+      lamp.rotation.order = 'YXZ';
+      lamp.rotation.y = yaw;
+      lamp.rotation.z = side * (isFront ? -0.24 : 0.24);
       if (isFront) {
         lamp.userData.dynamic = true;
         headlightMeshes.push(lamp);
       }
       g.add(lamp);
 
-      // Lower aerodynamic straddle cowling skirt hugging the concrete guideway beam
-      const cowl = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.2, 2.0), bodyMat);
-      cowl.position.set(side * 0.76, 0.18, dir * 0.88);
+      // Lower grey aerodynamic straddle skirt wrapping cleanly around the concrete guideway beam
+      const cowl = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.24, 1.85), lowerSkirtMat);
+      cowl.position.set(side * 0.76, 0.16, dir * 0.78);
       g.add(cowl);
     }
 
-    // Glowing LED destination display strip directly above curved windshield (clear of bezel)
-    const [, dy, dz] = sampleNosePoint(0.22, Math.PI * 0.5, 1.04);
+    // Glowing ORANGE LED destination display board inside the upper windshield brow (Image 1!)
+    const [, dy, dz] = sampleMonorailNosePoint(hw, 0.68, 3.74, noseLen, isFront, 0, 0.8);
     const destFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(1.52, 0.34, 0.07),
+      new THREE.BoxGeometry(1.18, 0.24, 0.06),
       darkMetalMat
     );
     destFrame.rotation.order = 'YXZ';
-    destFrame.position.set(0, dy - 0.12, dz + dir * 0.075);
+    destFrame.position.set(0, dy, dz + dir * 0.03);
     destFrame.rotation.y = isFront ? Math.PI : 0;
-    destFrame.rotation.x = -0.44;
+    destFrame.rotation.x = -0.39;
     g.add(destFrame);
 
-    const destPanel = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.25), destMat);
+    const destPanel = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.18), destMat);
     destPanel.rotation.order = 'YXZ';
-    destPanel.position.set(0, dy - 0.12, dz + dir * 0.118);
+    destPanel.position.set(0, dy, dz + dir * 0.065);
     destPanel.rotation.y = isFront ? Math.PI : 0;
-    destPanel.rotation.x = -0.44;
+    destPanel.rotation.x = -0.39;
     g.add(destPanel);
 
-    // Subtle brushed steel bumper grille fairing tucked cleanly inside lower chin
-    const coupler = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.16, 0.18), darkMetalMat);
-    coupler.position.set(0, 1.02, dir * (noseLen - 0.22));
-    g.add(coupler);
+    // Protruding steel automatic front coupler nestled cleanly inside painted dark recess (Image 1!)
+    const [, , cz] = sampleMonorailNosePoint(hw, 0.68, 3.74, noseLen, isFront, 0, 0.14);
+    const couplerHead = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.34), steelPoleMat);
+    couplerHead.position.set(0, 0.96, cz + dir * 0.04);
+    g.add(couplerHead);
+    const couplerBar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 0.14), hvacMat);
+    couplerBar.position.set(0, 0.92, cz + dir * 0.18);
+    g.add(couplerBar);
 
     if (isFront && !isAi) {
       const spot = new THREE.SpotLight(0xfff4d4, 3.8, 115, Math.PI / 6.2, 0.45, 1.3);
-      spot.position.set(0, 1.62, -2.85);
+      spot.position.set(0, 1.62, -2.25);
       spot.target.position.set(0, -1.6, -48);
       spot.userData.dynamic = true;
       g.add(spot);
@@ -779,8 +707,8 @@ export function buildMonorailRig(
         extTarget.add(pocketTrim);
       }
 
-      // Straddle bogie skirts hugging concrete guideway beam below floor
-      const skirt = new THREE.Mesh(skirtGeo, bodyMat);
+      // Straddle bogie skirts hugging concrete guideway beam below floor (grey lower skirt matching Image 1!)
+      const skirt = new THREE.Mesh(skirtGeo, lowerSkirtMat);
       skirt.position.set(side * 0.78, 0.04, 0);
       skirt.castShadow = true;
       extTarget.add(skirt);
@@ -1150,15 +1078,15 @@ export function buildMonorailRig(
   sideRail.position.set(-0.62, -0.05, rearZ - 0.06);
   cockpitGroup.add(sideRail);
 
-  // Animated Windshield Wiper
+  // Animated Windshield Wiper (parked neatly along bottom sill)
   const wiperGroup = new THREE.Group();
-  wiperGroup.position.set(0.16, -0.34, -1.24);
+  wiperGroup.position.set(0.16, -0.42, -1.24);
   wiperGroup.userData.dynamic = true;
   const wiperArm = new THREE.Mesh(
-    new THREE.BoxGeometry(0.014, 0.56, 0.014),
+    new THREE.BoxGeometry(0.014, 0.54, 0.014),
     bulkheadTrimMat
   );
-  wiperArm.position.y = 0.28;
+  wiperArm.position.y = 0.27;
   wiperGroup.add(wiperArm);
   cockpitGroup.add(wiperGroup);
 
@@ -1176,6 +1104,15 @@ export function buildMonorailRig(
     accentMat.color.set(livery.accentHex);
     visorMat.color.set(livery.visorHex);
     seatMat.color.set(livery.seatHex);
+    const nextTex = createMonorailNoseTexture(
+      livery.bodyHex,
+      livery.primaryHex,
+      livery.accentHex
+    );
+    noseTex.dispose();
+    noseTex = nextTex;
+    noseHullMat.map = noseTex;
+    noseHullMat.needsUpdate = true;
   };
 
   // Slide twin doors cleanly completely clear into outer wall pockets!

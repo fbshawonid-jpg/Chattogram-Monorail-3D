@@ -17,6 +17,8 @@ export interface TrainPhysicsState {
   speedViolationSec: number;
   /** Current body bank angle (radians) induced by curves */
   bankAngleRad: number;
+  /** Travel direction: 1 = forward, -1 = reverse */
+  direction: 1 | -1;
 }
 
 export interface TrainUpgradeModifiers {
@@ -28,6 +30,7 @@ export const STOP_PERFECT_TOLERANCE_M = 1.5;
 export const STOP_GOOD_TOLERANCE_M = 4.5;
 export const STOP_MAX_RANGE_M = 14.0;
 export const DOOR_SAFE_SPEED_MPS = 0.2;
+export const REVERSE_MAX_SPEED_KMH = 15;
 
 export function createInitialPhysicsState(startDistanceM = 0): TrainPhysicsState {
   return {
@@ -40,6 +43,7 @@ export function createInitialPhysicsState(startDistanceM = 0): TrainPhysicsState
     comfortPenalty: 0,
     speedViolationSec: 0,
     bankAngleRad: 0,
+    direction: 1,
   };
 }
 
@@ -54,12 +58,15 @@ export function mpsToKmh(mps: number): number {
 /**
  * Pure physics step for the straddle-beam monorail.
  * Clamps dt internally to <= 0.05s for stability across frame drops.
+ * Supports safe reverse (direction === -1) capped at REVERSE_MAX_SPEED_KMH (15 km/h)
+ * and clamped strictly to >= minDistanceM (default 0).
  */
 export function stepTrainPhysics(
   state: TrainPhysicsState,
   rawDt: number,
   options: {
     totalLengthM: number;
+    minDistanceM?: number;
     maxSpeedKmh: number;
     speedLimitKmh: number;
     doorsBlockingMotion: boolean;
@@ -70,7 +77,13 @@ export function stepTrainPhysics(
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
   const accelMult = options.upgrades?.accelMultiplier ?? 1.0;
   const brakeMult = options.upgrades?.brakeMultiplier ?? 1.0;
-  const maxSpeedMps = kmhToMps(options.maxSpeedKmh);
+  const minDistM = Math.max(0, options.minDistanceM ?? 0);
+  const direction: 1 | -1 = state.direction === -1 ? -1 : 1;
+  const effectiveMaxKmh =
+    direction === -1
+      ? Math.min(options.maxSpeedKmh, REVERSE_MAX_SPEED_KMH)
+      : options.maxSpeedKmh;
+  const maxSpeedMps = kmhToMps(effectiveMaxKmh);
   const limitMps = kmhToMps(options.speedLimitKmh);
 
   const prevAccel = state.accelMps2;
@@ -82,15 +95,16 @@ export function stepTrainPhysics(
     brake = 1;
   }
 
-  // Crisp electric monorail propulsion curve (strong low-end torque, sustained pull past 80 km/h)
+  // Crisp electric monorail propulsion curve (gentle torque in reverse)
   const speedRatio = Math.min(state.speedMps / Math.max(maxSpeedMps, 1), 1);
-  const propulsionForce = throttle * 2.55 * accelMult * (1 - 0.42 * speedRatio * speedRatio);
+  const baseThrust = direction === -1 ? 1.55 : 2.55;
+  const propulsionForce = throttle * baseThrust * accelMult * (1 - 0.42 * speedRatio * speedRatio);
 
-  // Rolling & aerodynamic drag
-  const drag = 0.04 + 0.00042 * state.speedMps * state.speedMps;
+  // Rolling & aerodynamic drag (gently slows train when coasting)
+  const drag = 0.045 + 0.00042 * state.speedMps * state.speedMps;
 
   // Service vs Emergency braking
-  let brakingDecel = brake * 2.45 * brakeMult;
+  let brakingDecel = brake * 2.65 * brakeMult;
   if (state.emergencyBrake) {
     brakingDecel = Math.max(brakingDecel, 4.1 * brakeMult);
   }
@@ -110,16 +124,19 @@ export function stepTrainPhysics(
     netAccel = 0;
   }
 
-  let nextDist = state.distanceM + ((state.speedMps + nextSpeed) * 0.5) * dt;
+  const avgSpeed = (state.speedMps + nextSpeed) * 0.5;
+  let nextDist = state.distanceM + direction * avgSpeed * dt;
   if (nextDist >= options.totalLengthM) {
     nextDist = options.totalLengthM;
     nextSpeed = 0;
     netAccel = 0;
   }
-  if (nextDist < 0) {
-    nextDist = 0;
-    nextSpeed = 0;
-    netAccel = 0;
+  if (nextDist <= minDistM) {
+    nextDist = minDistM;
+    if (direction === -1) {
+      nextSpeed = 0;
+      netAccel = 0;
+    }
   }
 
   // Speed limit compliance check (allow 3 km/h buffer)
@@ -149,6 +166,7 @@ export function stepTrainPhysics(
     comfortPenalty: nextComfortPenalty,
     speedViolationSec: nextViolations,
     bankAngleRad: 0,
+    direction,
   };
 }
 

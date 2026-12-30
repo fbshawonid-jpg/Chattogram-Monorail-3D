@@ -360,6 +360,12 @@ export class MonorailEngine {
   private keys = new Set<string>();
   private throttleHeld = false;
   private brakeHeld = false;
+  private reverseHeld = false;
+  private prevForwardActive = false;
+  private prevReverseActive = false;
+  private tapPulseSec = 0;
+  private brakeHoldLatched = true;
+  private closeDoorsWarningTimer = 0;
   private orbitControls: OrbitControls;
   private hasPrevLeadPos = false;
   private lookYaw = 0; // Unbounded 360° horizontal look inside cockpit/passenger
@@ -731,7 +737,13 @@ export class MonorailEngine {
     if (!this.world) return;
     const startStation = this.world.stations[0];
     this.physics = createInitialPhysicsState(startStation.distanceM);
-    this.physics.brake = 0.35;
+    this.physics.brake = 1.0;
+    this.brakeHoldLatched = true;
+    this.tapPulseSec = 0;
+    this.closeDoorsWarningTimer = 0;
+    this.reverseHeld = false;
+    this.prevForwardActive = false;
+    this.prevReverseActive = false;
     this.doors = createInitialDoorState();
     this.currentStationIdx = 0;
     this.nextStationIdx = 1;
@@ -1177,6 +1189,9 @@ export class MonorailEngine {
       this.keys.clear();
       this.throttleHeld = false;
       this.brakeHeld = false;
+      this.reverseHeld = false;
+      this.prevForwardActive = false;
+      this.prevReverseActive = false;
     }
     this.updateCameraVisibility();
     this.syncOrbitControlsMode();
@@ -1230,11 +1245,34 @@ export class MonorailEngine {
   }
 
   public setThrottleHeld(held: boolean): void {
+    if (held && !this.throttleHeld && areDoorsBlockingMotion(this.doors)) {
+      this.triggerCloseDoorsWarning();
+    }
     this.throttleHeld = held;
+    this.emitHud(true);
   }
 
   public setBrakeHeld(held: boolean): void {
     this.brakeHeld = held;
+    if (held) {
+      this.brakeHoldLatched = true;
+      this.tapPulseSec = 0;
+    }
+    this.emitHud(true);
+  }
+
+  public setReverseHeld(held: boolean): void {
+    if (held && !this.reverseHeld && areDoorsBlockingMotion(this.doors)) {
+      this.triggerCloseDoorsWarning();
+    }
+    this.reverseHeld = held;
+    this.emitHud(true);
+  }
+
+  private triggerCloseDoorsWarning(): void {
+    this.closeDoorsWarningTimer = 2.8;
+    this.audio.playErrorBuzz();
+    this.emitHud(true);
   }
 
   public triggerEmergencyBrake(): void {
@@ -1242,8 +1280,11 @@ export class MonorailEngine {
     if (this.physics.emergencyBrake) {
       this.physics.throttle = 0;
       this.physics.brake = 1;
+      this.brakeHoldLatched = true;
+      this.tapPulseSec = 0;
       this.throttleHeld = false;
       this.brakeHeld = false;
+      this.reverseHeld = false;
       this.audio.playHorn();
     }
     this.emitHud(true);
@@ -1995,6 +2036,9 @@ export class MonorailEngine {
       passengerBoardCountdownSec: boardCountdownSec,
       passengerActiveTicket: this.passengerActiveTicket,
       passengerTravelDir: this.passengerTravelDir,
+      reversing: this.physics.direction === -1 && (this.physics.speedMps > 0.05 || this.reverseHeld || this.keys.has('KeyR')),
+      brakeEngaged: this.brakeHoldLatched && (this.physics.brake > 0.25 || this.physics.emergencyBrake),
+      closeDoorsWarning: this.closeDoorsWarningTimer > 0,
     });
   }
 
@@ -2040,9 +2084,13 @@ export class MonorailEngine {
 
     this.tripElapsedSec += dt;
 
-    // Keyboard throttle / brake input (smooth ramp)
+    // Keyboard throttle / brake / reverse input
     const wantAccel = this.keys.has('KeyW') || this.keys.has('ArrowUp');
     const wantBrake = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    const wantReverse = this.keys.has('KeyR');
+    if (this.closeDoorsWarningTimer > 0) {
+      this.closeDoorsWarningTimer = Math.max(0, this.closeDoorsWarningTimer - dt);
+    }
 
     // Handle Passenger Mode non-driving stages cleanly
     if (this.mode === 'passenger') {
@@ -2458,29 +2506,94 @@ export class MonorailEngine {
         }
       }
     } else {
-      const accelActive = wantAccel || this.throttleHeld;
+      const doorsBlocking = areDoorsBlockingMotion(this.doors);
+      const forwardActive = wantAccel || this.throttleHeld;
       const brakeActive = wantBrake || this.brakeHeld;
-      if (accelActive && !brakeActive) {
+      const reverseActive = wantReverse || this.reverseHeld;
+
+      // Show Bangla warning when attempting to move with doors open
+      if (
+        doorsBlocking &&
+        ((forwardActive && !this.prevForwardActive) || (reverseActive && !this.prevReverseActive))
+      ) {
+        this.triggerCloseDoorsWarning();
+      }
+
+      // Short tap on FORWARD releases brake & pulses throttle so even a brief click moves the train
+      if (forwardActive && !this.prevForwardActive && !doorsBlocking && !brakeActive) {
         this.physics.emergencyBrake = false;
-        // Reduce opposite control (brake) to zero first before raising throttle notch
-        if (this.physics.brake > 0) {
-          this.physics.brake = Math.max(0, this.physics.brake - dt * 1.8);
-        } else {
-          this.physics.throttle = Math.min(1, this.physics.throttle + dt * 0.85);
-        }
-      } else if (brakeActive && !accelActive) {
-        // Reduce opposite control (throttle) to zero first before raising brake notch
-        if (this.physics.throttle > 0) {
-          this.physics.throttle = Math.max(0, this.physics.throttle - dt * 1.8);
-        } else {
-          this.physics.brake = Math.min(1, this.physics.brake + dt * 0.95);
+        this.brakeHoldLatched = false;
+        this.tapPulseSec = 0.6;
+        if (this.physics.direction === 1 || this.physics.speedMps <= 0.25) {
+          this.physics.direction = 1;
+          this.physics.brake = 0;
+          this.physics.throttle = Math.max(this.physics.throttle, 0.55);
         }
       }
-      // On release: keep current throttle / brake notch!
+
+      if (this.tapPulseSec > 0) {
+        this.tapPulseSec = Math.max(0, this.tapPulseSec - dt);
+      }
+
+      if (brakeActive) {
+        // Hold BRAKE: stop cleanly and stay stopped until FORWARD or REVERSE
+        this.brakeHoldLatched = true;
+        this.tapPulseSec = 0;
+        this.physics.throttle = 0;
+        this.physics.brake = Math.min(1, Math.max(0.65, this.physics.brake + dt * 3.2));
+      } else if (forwardActive && !reverseActive) {
+        if (doorsBlocking) {
+          this.physics.throttle = 0;
+          this.physics.brake = 1;
+        } else {
+          this.physics.emergencyBrake = false;
+          this.brakeHoldLatched = false;
+          if (this.physics.direction === -1 && this.physics.speedMps > 0.25) {
+            // Stop reversing first before accelerating forward
+            this.physics.throttle = 0;
+            this.physics.brake = 1;
+          } else {
+            this.physics.direction = 1;
+            this.physics.brake = 0;
+            this.physics.throttle = Math.min(1, Math.max(0.5, this.physics.throttle + dt * 0.9));
+          }
+        }
+      } else if (reverseActive && !forwardActive) {
+        if (doorsBlocking) {
+          this.physics.throttle = 0;
+          this.physics.brake = 1;
+        } else {
+          const canReverse = this.physics.direction === -1 || this.physics.speedMps <= 0.25;
+          if (canReverse) {
+            this.physics.emergencyBrake = false;
+            this.brakeHoldLatched = false;
+            this.tapPulseSec = 0;
+            this.physics.direction = -1;
+            this.physics.brake = 0;
+            this.physics.throttle = Math.min(1, Math.max(0.45, this.physics.throttle + dt * 1.15));
+          }
+        }
+      } else if (this.tapPulseSec > 0 && !doorsBlocking && this.physics.direction === 1) {
+        // Finish short-tap pulse smoothly
+        this.physics.brake = 0;
+        this.physics.throttle = Math.max(this.physics.throttle, 0.55);
+      } else {
+        // Released: coast freely unless BRAKE was explicitly latched
+        this.physics.throttle = 0;
+        this.physics.brake = this.brakeHoldLatched ? 1.0 : 0;
+        if (this.physics.speedMps <= 0.05 && !this.brakeHoldLatched) {
+          this.physics.direction = 1;
+        }
+      }
+
+      this.prevForwardActive = forwardActive;
+      this.prevReverseActive = reverseActive;
     }
 
+    const lineStartM = this.world.stations[0]?.distanceM ?? 0;
     this.physics = stepTrainPhysics(this.physics, dt, {
       totalLengthM: this.world.totalLengthM,
+      minDistanceM: lineStartM,
       maxSpeedKmh: line.maxSpeedKmh,
       speedLimitKmh,
       doorsBlockingMotion: areDoorsBlockingMotion(this.doors),
@@ -2524,7 +2637,7 @@ export class MonorailEngine {
     if (this.wipersOn || WEATHER_PRESETS[this.weather].isRain) {
       this.rig.wiperGroup.rotation.z = Math.sin(this.elapsed * 3.8) * 0.72 - 0.1;
     } else {
-      this.rig.wiperGroup.rotation.z = -1.32;
+      this.rig.wiperGroup.rotation.z = -1.52;
     }
 
     // Update train placement, opposing AI trains, keep shadow frustum centered around active train
@@ -2689,9 +2802,14 @@ export class MonorailEngine {
       } else if (e.code === 'KeyC') {
         e.preventDefault();
         this.cycleCamera();
-      } else if (e.code === 'KeyR') {
+      } else if (e.code === 'KeyV') {
         e.preventDefault();
         this.resetView();
+      } else if (e.code === 'KeyR') {
+        e.preventDefault();
+        if (areDoorsBlockingMotion(this.doors)) {
+          this.triggerCloseDoorsWarning();
+        }
       } else if (e.code === 'Space') {
         e.preventDefault();
         this.triggerEmergencyBrake();
@@ -2707,6 +2825,9 @@ export class MonorailEngine {
     this.keys.clear();
     this.throttleHeld = false;
     this.brakeHeld = false;
+    this.reverseHeld = false;
+    this.prevForwardActive = false;
+    this.prevReverseActive = false;
   };
 
   private onPointerDown = (e: PointerEvent): void => {

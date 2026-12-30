@@ -188,3 +188,47 @@ test('routes provide valid bilingual stations, fares, and speed limits', () => {
   const approachLimit = getSpeedLimitAtT(LINES.line1, LINES.line1.stations[1].t);
   assert.equal(approachLimit, LINES.line1.stations[1].approachSpeedKmh);
 });
+
+test('reverse caps at 15 km/h, stops at line start, and is blocked when doors open', () => {
+  let state = createInitialPhysicsState(50);
+  state.direction = -1;
+  state.throttle = 1;
+  state.brake = 0;
+
+  // Blocked when doors open
+  const blocked = stepTrainPhysics(state, 0.05, {
+    totalLengthM: 1000,
+    minDistanceM: 0,
+    maxSpeedKmh: 80,
+    speedLimitKmh: 50,
+    doorsBlockingMotion: true,
+  });
+  assert.equal(blocked.distanceM, 50);
+  assert.equal(blocked.speedMps, 0);
+
+  // Accelerate in reverse: caps at 15 km/h
+  for (let i = 0; i < 160; i++) {
+    state = stepTrainPhysics(state, 0.05, {
+      totalLengthM: 1000,
+      minDistanceM: 0,
+      maxSpeedKmh: 80,
+      speedLimitKmh: 50,
+      doorsBlockingMotion: false,
+    });
+  }
+  assert.ok(state.distanceM < 50, 'train should move backward in reverse');
+  assert.ok(mpsToKmh(state.speedMps) <= 15.01, `reverse speed exceeded 15 km/h: ${mpsToKmh(state.speedMps)}`);
+
+  // Keep reversing until hitting line start: clamps strictly at minDistanceM
+  for (let i = 0; i < 400; i++) {
+    state = stepTrainPhysics(state, 0.05, {
+      totalLengthM: 1000,
+      minDistanceM: 10,
+      maxSpeedKmh: 80,
+      speedLimitKmh: 50,
+      doorsBlockingMotion: false,
+    });
+  }
+  assert.equal(state.distanceM, 10);
+  assert.equal(state.speedMps, 0);
+});

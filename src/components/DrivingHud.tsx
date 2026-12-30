@@ -42,6 +42,7 @@ interface DrivingHudProps {
   economy: EconomyState;
   onThrottleHeldChange: (held: boolean) => void;
   onBrakeHeldChange: (held: boolean) => void;
+  onReverseHeldChange: (held: boolean) => void;
   onEmergencyBrake: () => void;
   onToggleDoors: () => void;
   onHorn: () => void;
@@ -204,6 +205,7 @@ const CenterTopBanners = memo(function CenterTopBanners({
   announcementsEnabled: boolean;
 }) {
   const reduceSpeedWarning = useHudSelector((s) => s.reduceSpeedWarning);
+  const closeDoorsWarning = useHudSelector((s) => s.closeDoorsWarning);
   const speedLimitKmh = useHudSelector((s) => s.speedLimitKmh);
   const announcementText = useHudSelector((s) => s.announcementText);
   const announcementBangla = useHudSelector((s) => s.announcementBangla);
@@ -223,6 +225,16 @@ const CenterTopBanners = memo(function CenterTopBanners({
 
   return (
     <div className="flex flex-col items-center gap-1.5 min-w-0 flex-1 max-w-[420px] px-1 pointer-events-none">
+      {closeDoorsWarning && (
+        <div
+          data-testid="close-doors-warning"
+          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[rgba(185,28,28,0.96)] border border-[#fde047]/80 text-white font-display font-bold text-xs sm:text-sm tracking-wide shadow-xl"
+        >
+          <DoorOpen className="w-4 h-4 text-[#fde047] shrink-0" />
+          <span>আগে দরজা বন্ধ করুন</span>
+        </div>
+      )}
+
       {reduceSpeedWarning && (
         <div className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-[rgba(185,28,28,0.95)] border border-[#fca5a5] text-white font-display font-extrabold text-[11px] tracking-wide shadow-lg animate-pulse">
           <ArrowDown className="w-3.5 h-3.5 stroke-[3] text-[#fde047]" />
@@ -264,12 +276,80 @@ const CenterTopBanners = memo(function CenterTopBanners({
   );
 });
 
+const ReverseTrigger = memo(function ReverseTrigger({
+  onReverseHeldChange,
+}: {
+  onReverseHeldChange: (held: boolean) => void;
+}) {
+  const reversing = useHudSelector((s) => s.reversing);
+  const canReverse = useHudSelector(
+    (s) =>
+      (s.reversing || s.speedKmh < 0.9) &&
+      s.doorState === 'closed'
+  );
+  const pointers = useRef<Set<number>>(new Set());
+  const cbRef = useRef(onReverseHeldChange);
+  cbRef.current = onReverseHeldChange;
+
+  useEffect(() => {
+    const p = pointers.current;
+    return () => {
+      p.clear();
+      cbRef.current(false);
+    };
+  }, []);
+
+  const handleDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.currentTarget.blur();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic event errors
+    }
+    pointers.current.add(e.pointerId);
+    cbRef.current(true);
+  };
+
+  const handleUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    pointers.current.delete(e.pointerId);
+    if (pointers.current.size === 0) cbRef.current(false);
+  };
+
+  return (
+    <button
+      type="button"
+      data-testid="trigger-reverse"
+      onPointerDown={handleDown}
+      onPointerUp={handleUp}
+      onPointerCancel={handleUp}
+      onLostPointerCapture={handleUp}
+      onContextMenu={(e) => e.preventDefault()}
+      aria-label="Hold to Reverse"
+      className={`pointer-events-auto relative overflow-hidden no-touch-callout w-[108px] h-[44px] sm:w-[128px] sm:h-[46px] rounded-xl border shadow-lg shadow-black/40 flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+        reversing
+          ? 'bg-sky-700/90 border-sky-300 text-white'
+          : canReverse
+            ? 'bg-[rgba(14,24,36,0.9)] border-sky-400/55 text-sky-200 active:bg-sky-700/80'
+            : 'bg-[rgba(14,22,28,0.68)] border-white/15 text-[#7a9099]'
+      }`}
+    >
+      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+      <span className="text-[11px] sm:text-xs font-display font-extrabold tracking-wider leading-none">
+        REVERSE
+      </span>
+      <span className="hidden md:inline text-[9px] font-mono-num opacity-75">R</span>
+    </button>
+  );
+});
+
 const BrakeTrigger = memo(function BrakeTrigger({
   onBrakeHeldChange,
 }: {
   onBrakeHeldChange: (held: boolean) => void;
 }) {
   const brakePct = useHudSelector((s) => Math.round(Math.min(100, Math.max(0, s.brake * 100))));
+  const brakeEngaged = useHudSelector((s) => s.brakeEngaged);
   const pointers = useRef<Set<number>>(new Set());
   const cbRef = useRef(onBrakeHeldChange);
   cbRef.current = onBrakeHeldChange;
@@ -309,18 +389,20 @@ const BrakeTrigger = memo(function BrakeTrigger({
       onLostPointerCapture={handleUp}
       onContextMenu={(e) => e.preventDefault()}
       aria-label="Hold to Brake"
-      className="pointer-events-auto relative overflow-hidden touch-none select-none w-[92px] h-[64px] md:w-[108px] md:h-[52px] rounded-xl bg-[rgba(14,22,28,0.88)] border border-amber-400/50 active:border-amber-300 shadow-xl shadow-black/40 flex flex-col items-center justify-center cursor-pointer"
+      className={`pointer-events-auto relative overflow-hidden no-touch-callout w-[108px] h-[72px] sm:w-[128px] sm:h-[76px] rounded-xl bg-[rgba(14,22,28,0.92)] border active:border-amber-200 shadow-xl shadow-black/45 flex flex-col items-center justify-center cursor-pointer ${
+        brakeEngaged ? 'border-amber-300' : 'border-amber-400/55'
+      }`}
     >
       <div
-        className="absolute bottom-0 left-0 right-0 bg-amber-500/40 transition-[height] duration-75"
+        className="absolute bottom-0 left-0 right-0 bg-amber-500/45 transition-[height] duration-75"
         style={{ height: `${brakePct}%` }}
       />
-      <span className="relative z-10 text-[11px] font-display font-extrabold tracking-wider text-amber-200 leading-none">
+      <span className="relative z-10 text-xs sm:text-sm font-display font-extrabold tracking-wider text-amber-100 leading-none">
         BRAKE
       </span>
-      <span className="relative z-10 text-[10px] font-mono-num font-bold text-white mt-1 leading-none">
-        B-{String(brakePct).padStart(2, '0')}
-        <span className="hidden md:inline text-amber-200/75 ml-1">S</span>
+      <span className="relative z-10 text-[10px] font-mono-num font-bold text-white/95 mt-1 leading-none">
+        {brakeEngaged ? 'HOLD' : `B-${String(brakePct).padStart(2, '0')}`}
+        <span className="hidden md:inline text-amber-200/80 ml-1">S</span>
       </span>
     </button>
   );
@@ -332,6 +414,7 @@ const ThrottleTrigger = memo(function ThrottleTrigger({
   onThrottleHeldChange: (held: boolean) => void;
 }) {
   const throttlePct = useHudSelector((s) => Math.round(Math.min(100, Math.max(0, s.throttle * 100))));
+  const reversing = useHudSelector((s) => s.reversing);
   const pointers = useRef<Set<number>>(new Set());
   const cbRef = useRef(onThrottleHeldChange);
   cbRef.current = onThrottleHeldChange;
@@ -370,19 +453,19 @@ const ThrottleTrigger = memo(function ThrottleTrigger({
       onPointerCancel={handleUp}
       onLostPointerCapture={handleUp}
       onContextMenu={(e) => e.preventDefault()}
-      aria-label="Hold to Accelerate"
-      className="pointer-events-auto relative overflow-hidden touch-none select-none w-[92px] h-[64px] md:w-[108px] md:h-[52px] rounded-xl bg-[rgba(12,26,24,0.88)] border border-emerald-400/50 active:border-emerald-300 shadow-xl shadow-black/40 flex flex-col items-center justify-center cursor-pointer"
+      aria-label="Hold to Move Forward"
+      className="pointer-events-auto relative overflow-hidden no-touch-callout w-[112px] h-[84px] sm:w-[136px] sm:h-[88px] rounded-xl bg-[rgba(12,28,24,0.92)] border border-emerald-400/65 active:border-emerald-200 shadow-xl shadow-black/45 flex flex-col items-center justify-center cursor-pointer"
     >
       <div
-        className="absolute bottom-0 left-0 right-0 bg-emerald-500/40 transition-[height] duration-75"
-        style={{ height: `${throttlePct}%` }}
+        className="absolute bottom-0 left-0 right-0 bg-emerald-500/45 transition-[height] duration-75"
+        style={{ height: `${reversing ? 0 : throttlePct}%` }}
       />
-      <span className="relative z-10 text-[11px] font-display font-extrabold tracking-wider text-emerald-200 leading-none">
-        THROTTLE
+      <span className="relative z-10 text-xs sm:text-sm font-display font-extrabold tracking-wider text-emerald-100 leading-none">
+        FORWARD
       </span>
-      <span className="relative z-10 text-[10px] font-mono-num font-bold text-white mt-1 leading-none">
-        P+{String(throttlePct).padStart(2, '0')}
-        <span className="hidden md:inline text-emerald-200/75 ml-1">W</span>
+      <span className="relative z-10 text-[10px] font-mono-num font-bold text-white/95 mt-1 leading-none">
+        {reversing ? 'FWD' : `P+${String(throttlePct).padStart(2, '0')}`}
+        <span className="hidden md:inline text-emerald-200/80 ml-1">W</span>
       </span>
     </button>
   );
@@ -402,6 +485,7 @@ const CenterActionPill = memo(function CenterActionPill({
   const speed = useHudSelector((s) => Math.round(s.speedKmh));
   const speedLimitKmh = useHudSelector((s) => s.speedLimitKmh);
   const overspeed = useHudSelector((s) => s.speedKmh > s.speedLimitKmh + 3);
+  const reversing = useHudSelector((s) => s.reversing);
   const doorsOpen = useHudSelector((s) => s.doorState === 'open' || s.doorState === 'opening');
   const emergencyBrake = useHudSelector((s) => s.emergencyBrake);
 
@@ -411,15 +495,18 @@ const CenterActionPill = memo(function CenterActionPill({
         <span
           data-testid="hud-speed"
           className={`font-mono-num text-xl sm:text-2xl font-bold leading-none ${
-            overspeed ? 'text-[#f87171]' : 'text-[#f4f7f8]'
+            overspeed ? 'text-[#f87171]' : reversing ? 'text-sky-300' : 'text-[#f4f7f8]'
           }`}
         >
+          {reversing ? 'R ' : ''}
           {speed}
         </span>
         <div className="flex flex-col leading-none">
           <span className="text-[9px] text-[#9eb6bf]">km/h</span>
           {showSpeedLimit && (
-            <span className="text-[8px] font-mono-num text-[#68a3ad]">L{speedLimitKmh}</span>
+            <span className="text-[8px] font-mono-num text-[#68a3ad]">
+              {reversing ? 'R15' : `L${speedLimitKmh}`}
+            </span>
           )}
         </div>
       </div>
@@ -700,7 +787,7 @@ const TopRightMenu = memo(function TopRightMenu({
   fpsRef,
 }: Omit<
   DrivingHudProps,
-  'line' | 'onThrottleHeldChange' | 'onBrakeHeldChange' | 'onEmergencyBrake' | 'onToggleDoors' | 'onHorn' | 'onSetCamera' | 'onBoardTrain' | 'onExitTrain'
+  'line' | 'onThrottleHeldChange' | 'onBrakeHeldChange' | 'onReverseHeldChange' | 'onEmergencyBrake' | 'onToggleDoors' | 'onHorn' | 'onSetCamera' | 'onBoardTrain' | 'onExitTrain'
 >) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [showFps, setShowFps] = useState(true);
@@ -1005,7 +1092,10 @@ export function DrivingHud(props: DrivingHudProps) {
           />
         ) : (
           <div className="flex items-end justify-between gap-2 w-full">
-            <BrakeTrigger onBrakeHeldChange={props.onBrakeHeldChange} />
+            <div className="flex flex-col items-start gap-2">
+              <ReverseTrigger onReverseHeldChange={props.onReverseHeldChange} />
+              <BrakeTrigger onBrakeHeldChange={props.onBrakeHeldChange} />
+            </div>
             <CenterActionPill
               showSpeedLimit={props.toggles.speedLimitHud}
               onToggleDoors={props.onToggleDoors}

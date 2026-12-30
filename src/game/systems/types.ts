@@ -178,6 +178,9 @@ export interface HudSnapshot {
   passengerBoardCountdownSec: number | null;
   passengerActiveTicket: PassengerTicket | null;
   passengerTravelDir: 1 | -1;
+  reversing: boolean;
+  brakeEngaged: boolean;
+  closeDoorsWarning: boolean;
 }
 
 export type PassengerStage =

@@ -48,6 +48,9 @@ export const INITIAL_HUD_SNAPSHOT: HudSnapshot = {
   passengerBoardCountdownSec: null,
   passengerActiveTicket: null,
   passengerTravelDir: 1,
+  reversing: false,
+  brakeEngaged: true,
+  closeDoorsWarning: false,
 };
 
 type Listener = () => void;

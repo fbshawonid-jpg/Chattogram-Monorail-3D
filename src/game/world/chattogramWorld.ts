@@ -7,6 +7,7 @@ import {
   createConcourseFasciaTexture,
   createConcreteTexture,
   createLedArrivalBoardTexture,
+  createLouverWallTexture,
   createPlatformSignTexture,
   createPlatformTileTexture,
   createRoadAsphaltTexture,
@@ -364,11 +365,11 @@ export function buildChattogramWorld(
   });
   const canopyMat = new THREE.MeshStandardMaterial({
     map: canopyTex,
-    color: 0xeef3f5,
-    roughness: 0.34,
-    metalness: 0.38,
+    color: 0xd0d6da,
+    roughness: 0.44,
+    metalness: 0.45,
     side: THREE.DoubleSide,
-    envMapIntensity: 0.9,
+    envMapIntensity: 0.85,
   });
   const skylightMat = new THREE.MeshStandardMaterial({
     color: 0xb7e4f2,
@@ -767,9 +768,27 @@ export function buildChattogramWorld(
     metalness: 0.28,
   });
   const concourseWallMat = new THREE.MeshStandardMaterial({
-    color: 0xdedbd2,
-    roughness: 0.82,
-    metalness: 0.05,
+    color: 0xefefe9,
+    roughness: 0.78,
+    metalness: 0.04,
+  });
+  const louverTex = createLouverWallTexture(maxAnisotropy);
+  const louverMat = new THREE.MeshStandardMaterial({
+    map: louverTex,
+    alphaTest: 0.35,
+    side: THREE.DoubleSide,
+    roughness: 0.48,
+    metalness: 0.45,
+  });
+  const benchWoodMat = new THREE.MeshStandardMaterial({
+    color: 0x5c6870,
+    roughness: 0.55,
+    metalness: 0.15,
+  });
+  const binSlotMat = new THREE.MeshStandardMaterial({
+    color: 0x1e252a,
+    roughness: 0.65,
+    metalness: 0.3,
   });
   const liftSignCanvas = document.createElement('canvas');
   liftSignCanvas.width = 256;
@@ -801,6 +820,10 @@ export function buildChattogramWorld(
     liftGlassMat,
     stairTreadMat,
     concourseWallMat,
+    louverTex,
+    louverMat,
+    benchWoodMat,
+    binSlotMat,
     liftSignTex,
     liftSignMat,
     wayOutTex,
@@ -869,6 +892,11 @@ export function buildChattogramWorld(
   const stPsdGlassMatrices: THREE.Matrix4[] = [];
   const stPsdStainlessMatrices: THREE.Matrix4[] = [];
   const stPsdFrameMatrices: THREE.Matrix4[] = [];
+  const stLouverMatrices: THREE.Matrix4[] = [];
+  const stBenchTopMatrices: THREE.Matrix4[] = [];
+  const stBenchLegMatrices: THREE.Matrix4[] = [];
+  const stBinBodyMatrices: THREE.Matrix4[] = [];
+  const stBinLidMatrices: THREE.Matrix4[] = [];
   const waiterEntries: { stationIdx: number; slotInStation: number; matrix: THREE.Matrix4; shirt: number; pants: number; skin: number }[] = [];
 
   const _mLocal = new THREE.Matrix4();
@@ -902,7 +930,8 @@ export function buildChattogramWorld(
     list.push(new THREE.Matrix4().multiplyMatrices(parentM, _mLocal));
   };
 
-  for (let si = 0; si < line.stations.length; si++) {
+  /** Reusable station builder: produces identical elevated Chattogram architecture for every station */
+  const buildStationAssembly = (si: number) => {
     const sDef = line.stations[si];
     const pos = curve.getPointAt(sDef.t);
     const tan = curve.getTangentAt(sDef.t).normalize();
@@ -936,28 +965,57 @@ export function buildChattogramWorld(
       g.add(tac);
     }
 
-    // 3. Under-station concourse deck & structural pier columns grounded to y = 0
+    // 3. Elevated white concrete concourse deck, T-shaped piers over road & end wall signs (Image 3)
     const concourseGeo = new THREE.BoxGeometry(platOuterX * 2 + 0.4, 2.5, stationLen - 4);
     disposables.push(concourseGeo);
     const concourse = new THREE.Mesh(concourseGeo, concourseWallMat);
     concourse.position.set(0, -1.65, stationZCenter);
     g.add(concourse);
 
+    // Crisp white concrete end parapet walls flanking the open beam bay (outside track clearance!)
+    const endWallW = platWidth + 0.35;
+    const endWallGeo = new THREE.BoxGeometry(endWallW, 2.55, 0.45);
+    const utilDoorGeo = new THREE.BoxGeometry(1.6, 1.85, 0.08);
+    disposables.push(endWallGeo, utilDoorGeo);
+    for (const side of [-1, 1] as const) {
+      const endWallF = new THREE.Mesh(endWallGeo, concourseWallMat);
+      endWallF.position.set(side * (platInnerX + platWidth * 0.5), -1.6, stationZMax - 1.85);
+      g.add(endWallF);
+      const endWallB = new THREE.Mesh(endWallGeo, concourseWallMat);
+      endWallB.position.set(side * (platInnerX + platWidth * 0.5), -1.6, stationZMin + 1.85);
+      g.add(endWallB);
+      // Recessed grey utility service door panel on outer platform end wall (Image 2 & 3)
+      const uDoor = new THREE.Mesh(utilDoorGeo, psdFrameMat);
+      uDoor.position.set(side * (platInnerX + platWidth * 0.58), deckTopY + 0.92, stationZMax - 0.6);
+      g.add(uDoor);
+    }
+
     const fasciaTex = createConcourseFasciaTexture(sDef.name, sDef.bangla, maxAnisotropy);
     const fasciaMat = new THREE.MeshBasicMaterial({ map: fasciaTex });
-    const fasciaGeo = new THREE.PlaneGeometry(11.6, 2.1);
-    disposables.push(fasciaTex, fasciaMat, fasciaGeo);
+    const fasciaGeo = new THREE.PlaneGeometry(platWidth * 1.15, 1.85);
+    const sideFasciaGeo = new THREE.PlaneGeometry(11.6, 2.1);
+    disposables.push(fasciaTex, fasciaMat, fasciaGeo, sideFasciaGeo);
+    // White end wall signs facing outward on Platform 1 & 2 ends (station's own Bangla + English name!)
     const fasciaFront = new THREE.Mesh(fasciaGeo, fasciaMat);
-    fasciaFront.position.set(-4.2, -1.5, stationZMax - 1.9);
+    fasciaFront.position.set(-(platInnerX + platWidth * 0.5), -1.5, stationZMax - 1.58);
     g.add(fasciaFront);
-    const fasciaSide = new THREE.Mesh(fasciaGeo, fasciaMat);
+    const fasciaBack = new THREE.Mesh(fasciaGeo, fasciaMat);
+    fasciaBack.position.set(platInnerX + platWidth * 0.5, -1.5, stationZMin + 1.58);
+    fasciaBack.rotation.y = Math.PI;
+    g.add(fasciaBack);
+    const fasciaSide = new THREE.Mesh(sideFasciaGeo, fasciaMat);
     fasciaSide.position.set(-platOuterX - 0.28, -1.5, stationZCenter);
     fasciaSide.rotation.y = -Math.PI / 2;
     g.add(fasciaSide);
 
+    // Grounded T-shaped concrete piers spanning beneath BOTH parallel tracks + side columns
     for (const pz of [-42, -26, -10, 6]) {
+      // Central T-pier shaft in road median
+      pushWorldMatrix(stColMatrices, _mStation, 0, -pos.y * 0.5 - 1.45, pz, 0, 0, 0, 1.75, Math.max(1, pos.y - 2.9), 1.55);
+      // Wide T-pier crosshead cap spanning under both parallel beams
+      pushWorldMatrix(stColMatrices, _mStation, 0, -2.9, pz, 0, 0, 0, 19.6, 1.15, 1.7);
       for (const px of [-8.8, 8.8]) {
-        pushWorldMatrix(stColMatrices, _mStation, px, -pos.y * 0.5 - 0.7, pz, 0, 0, 0, 1.35, pos.y - 1.4, 1.35);
+        pushWorldMatrix(stColMatrices, _mStation, px, -pos.y * 0.5 - 0.7, pz, 0, 0, 0, 1.2, Math.max(1, pos.y - 1.4), 1.2);
       }
     }
 
@@ -1013,7 +1071,7 @@ export function buildChattogramWorld(
       }
     }
 
-    // 6. Elliptical Barrel-Vault Corrugated Roof + Central Translucent Glass Skylight Strip
+    // 6. UV-mapped Elliptical Barrel-Vault Corrugated Grey Metal Roof + Central Glass Skylight
     const buildEllipticalStrip = (
       startAngle: number,
       endAngle: number,
@@ -1021,15 +1079,19 @@ export function buildChattogramWorld(
     ): THREE.Mesh => {
       const segs = 12;
       const posArr: number[] = [];
+      const uvArr: number[] = [];
       const idxArr: number[] = [];
       const r = archRadius + 0.58;
       const z0 = stationZMin - 0.8;
       const z1 = stationZMax + 0.8;
       for (let s = 0; s <= segs; s++) {
-        const a = startAngle + (endAngle - startAngle) * (s / segs);
+        const frac = s / segs;
+        const a = startAngle + (endAngle - startAngle) * frac;
         const x = Math.cos(a) * r;
         const y = archBaseY + Math.sin(a) * r * archScaleY;
         posArr.push(x, y, z0, x, y, z1);
+        // Map V along station length so corrugated ribs wrap over the curved arch
+        uvArr.push(frac * 1.6, 0, frac * 1.6, 1.0);
         if (s < segs) {
           const i0 = s * 2;
           idxArr.push(i0, i0 + 1, i0 + 3, i0, i0 + 3, i0 + 2);
@@ -1037,6 +1099,7 @@ export function buildChattogramWorld(
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
       geo.setIndex(idxArr);
       geo.computeVertexNormals();
       disposables.push(geo);
@@ -1046,22 +1109,25 @@ export function buildChattogramWorld(
     g.add(buildEllipticalStrip(Math.PI * 0.40, Math.PI * 0.60, skylightMat)); // Central skylight!
     g.add(buildEllipticalStrip(Math.PI * 0.60, Math.PI * 0.98, canopyMat));
 
+    // Louvred upper metallic side wall band under roof eaves (open air + authentic look, Images 1 & 2!)
+    for (const side of [-1, 1] as const) {
+      pushWorldMatrix(
+        stLouverMatrices,
+        _mStation,
+        side * (platOuterX - 0.1),
+        archBaseY - 0.42,
+        stationZCenter,
+        0,
+        side === -1 ? Math.PI / 2 : -Math.PI / 2,
+        0,
+        stationLen - 1.2,
+        1.25,
+        1
+      );
+    }
+
     // Horizontal cross-ribs inside the central glass skylight strip
     for (let z = stationZMin + 2; z <= stationZMax - 2; z += 3.3) {
-      pushWorldMatrix(
-        stArchTopMatrices,
-        _mStation,
-        0,
-        archBaseY + (archRadius + 0.48) * archScaleY,
-        z,
-        0,
-        0,
-        0,
-        0.1,
-        0.1,
-        0.1
-      );
-      // Skylight cross mullion beam spanning between 0.40pi and 0.60pi
       pushWorldMatrix(
         stTrussWebMatrices,
         _mStation,
@@ -1229,8 +1295,8 @@ export function buildChattogramWorld(
     liftGroup.add(indicatorBox);
     g.add(liftGroup);
 
-    // 10. External Elevated Pedestrian Footbridge extending STRICTLY OUTSIDE canopy (x < -10.25)
-    const bridgeLen = 12.5;
+    // 10. External Elevated Pedestrian Footbridge extending across road with truss sides & support pier (Image 3)
+    const bridgeLen = 14.5;
     const bridgeX = -(platOuterX + bridgeLen * 0.5);
     const bridgeDeck = new THREE.Mesh(
       new THREE.BoxGeometry(bridgeLen, 0.42, 3.6),
@@ -1239,7 +1305,7 @@ export function buildChattogramWorld(
     bridgeDeck.position.set(bridgeX, deckTopY - 0.21, -1.5);
     g.add(bridgeDeck);
     const bridgeRoof = new THREE.Mesh(
-      new THREE.BoxGeometry(bridgeLen, 0.16, 4.0),
+      new THREE.BoxGeometry(bridgeLen + 0.4, 0.16, 4.1),
       canopyMat
     );
     bridgeRoof.position.set(bridgeX, deckTopY + 3.05, -1.5);
@@ -1251,7 +1317,27 @@ export function buildChattogramWorld(
       );
       bGlass.position.set(bridgeX, deckTopY + 0.72, bz);
       g.add(bGlass);
+      // Steel truss top/bottom chords & vertical/diagonal ribs (zero extra draw calls!)
+      pushWorldMatrix(stTrussWebMatrices, _mStation, bridgeX, deckTopY + 2.9, bz, 0, 0, 0, bridgeLen, 0.14, 0.14);
+      for (let bx = -platOuterX - 1.5; bx >= -platOuterX - bridgeLen + 0.5; bx -= 2.4) {
+        pushWorldMatrix(stTrussWebMatrices, _mStation, bx, deckTopY + 1.45, bz, 0, 0, 0, 0.12, 2.9, 0.12);
+        pushWorldMatrix(stTrussWebMatrices, _mStation, bx - 1.2, deckTopY + 1.45, bz, 0, 0, 0.72, 0.09, 3.1, 0.09);
+      }
     }
+    // Far-side concrete support pier grounded cleanly to road sidewalk (y = 0)
+    pushWorldMatrix(
+      stColMatrices,
+      _mStation,
+      -(platOuterX + bridgeLen - 1.2),
+      -pos.y * 0.5 + deckTopY * 0.5 - 0.2,
+      -1.5,
+      0,
+      0,
+      0,
+      1.15,
+      Math.max(1, pos.y + deckTopY - 0.4),
+      1.6
+    );
 
     // 11. Hanging Deep-Teal Bilingual Signage, White "বাহির | WAY OUT" & Amber LED Arrival Boards!
     const nextDestName = line.stations[Math.min(line.stations.length - 1, si + 1)].name;
@@ -1464,6 +1550,21 @@ export function buildChattogramWorld(
       });
     });
 
+    // 13b. Platform benches & cylindrical stainless steel waste bins (Images 1 & 2, clear of boarding gap & camera!)
+    for (const side of [-1, 1] as const) {
+      for (const bz of [-40.0, -21.0, 2.5]) {
+        const bx = side * 8.95;
+        pushWorldMatrix(stBenchTopMatrices, _mStation, bx, deckTopY + 0.44, bz, 0, 0, 0, 0.56, 0.08, 2.15);
+        pushWorldMatrix(stBenchLegMatrices, _mStation, bx, deckTopY + 0.21, bz - 0.8, 0, 0, 0, 0.48, 0.42, 0.1);
+        pushWorldMatrix(stBenchLegMatrices, _mStation, bx, deckTopY + 0.21, bz + 0.8, 0, 0, 0, 0.48, 0.42, 0.1);
+      }
+      for (const tz of [-35.5, -16.5, 6.2]) {
+        const tx = side * 9.05;
+        pushWorldMatrix(stBinBodyMatrices, _mStation, tx, deckTopY + 0.42, tz, 0, 0, 0, 1, 1, 1);
+        pushWorldMatrix(stBinLidMatrices, _mStation, tx, deckTopY + 0.84, tz, 0, 0, 0, 1, 1, 1);
+      }
+    }
+
     // Merge all static structural meshes within THIS station (preserving per-station frustum culling!)
     disposables.push(...mergeStaticGroup(g));
 
@@ -1479,6 +1580,10 @@ export function buildChattogramWorld(
       inboundPsdDoors,
       stopMarker,
     });
+  };
+
+  for (let si = 0; si < line.stations.length; si++) {
+    buildStationAssembly(si);
   }
 
   // Round-robin sort waiting commuters so reducing InstancedMesh.count trims evenly from EVERY station!
@@ -1596,6 +1701,25 @@ export function buildChattogramWorld(
   flushMatrices(sharedUnitBoxGeo, psdGlassMat, stPsdGlassMatrices);
   flushMatrices(sharedUnitBoxGeo, stainlessMat, stPsdStainlessMatrices);
   flushMatrices(sharedUnitBoxGeo, psdFrameMat, stPsdFrameMatrices);
+
+  const louverPlaneGeo = new THREE.PlaneGeometry(1, 1);
+  const binBodyGeo = new THREE.CylinderGeometry(0.22, 0.21, 0.84, 12);
+  const binLidGeo = new THREE.CylinderGeometry(0.21, 0.22, 0.08, 12);
+  disposables.push(louverPlaneGeo, binBodyGeo, binLidGeo);
+
+  const makeManagedInst = (geo: THREE.BufferGeometry, mat: THREE.Material, mats: THREE.Matrix4[]) => {
+    const inst = new THREE.InstancedMesh(geo, mat, Math.max(1, mats.length));
+    for (let i = 0; i < mats.length; i++) inst.setMatrixAt(i, mats[i]);
+    inst.count = mats.length;
+    inst.computeBoundingSphere();
+    root.add(inst);
+    return inst;
+  };
+  const louverInst = makeManagedInst(louverPlaneGeo, louverMat, stLouverMatrices);
+  const benchTopInst = makeManagedInst(sharedUnitBoxGeo, benchWoodMat, stBenchTopMatrices);
+  const benchLegInst = makeManagedInst(sharedUnitBoxGeo, stainlessMat, stBenchLegMatrices);
+  const binBodyInst = makeManagedInst(binBodyGeo, stainlessMat, stBinBodyMatrices);
+  const binLidInst = makeManagedInst(binLidGeo, binSlotMat, stBinLidMatrices);
 
   // 4. Rolling Green Chattogram Hills & Spatial Exclusion Data (built BEFORE buildings!)
   const hillGeo = new THREE.SphereGeometry(1, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
@@ -2035,6 +2159,13 @@ export function buildChattogramWorld(
     waitPantsInst.count = waiterCount;
     waitHeadInst.count = waiterCount;
     waitHairShoeInst.count = waiterCount;
+    // Simplify secondary station props on Low graphics
+    const isLow = cfg.commuterScale <= 0.5;
+    louverInst.visible = !isLow;
+    binBodyInst.visible = !isLow;
+    binLidInst.visible = !isLow;
+    benchTopInst.count = isLow ? Math.floor(stBenchTopMatrices.length * 0.5) : stBenchTopMatrices.length;
+    benchLegInst.count = isLow ? Math.floor(stBenchLegMatrices.length * 0.5) : stBenchLegMatrices.length;
     maxNpcDistSq = cfg.maxNpcDist * cfg.maxNpcDist;
     maxPsdDistSq = cfg.maxPsdDist * cfg.maxPsdDist;
     maxNpcsPerStation = cfg.maxNpcsPerStation;
