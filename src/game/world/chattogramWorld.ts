@@ -1,22 +1,15 @@
 import * as THREE from 'three';
-import type { LineDef, StationDef } from '../systems/types';
-import { mergeColoredParts, mergeStaticGroup } from '../utils/mergeStatic';
+import type { LineDef } from '../systems/types';
+import { mergeColoredParts } from '../utils/mergeStatic';
 import { createOsmCityStreamer, type OsmMapFeatures } from './osmCity';
 import { roundPolyline } from './roundPolyline';
+import { buildStations, type StationInstance } from './station';
 import {
   createBuildingFacadeTexture,
-  createCanopyPanelTexture,
-  createConcourseFasciaTexture,
   createConcreteTexture,
-  createLedArrivalBoardTexture,
-  createLouverWallTexture,
-  createPlatformSignTexture,
-  createPlatformTileTexture,
   createRoadAsphaltTexture,
-  createStationSignTexture,
   createTerrainGrassTexture,
   createWaterTexture,
-  createWayOutSignTexture,
 } from '../textures/proceduralTextures';
 
 import { CAR_SPACING, DOOR_OFFSETS_Z, DOOR_OPENING_WIDTH } from '../models/monorail';
@@ -203,18 +196,6 @@ export interface WalkingPlatformNpc {
   speed: number;
   phase: number;
   dir: 1 | -1;
-}
-
-export interface StationInstance {
-  def: StationDef;
-  distanceM: number;
-  worldPos: THREE.Vector3;
-  group: THREE.Group;
-  psdGroup: THREE.Group;
-  npcGroup: THREE.Group;
-  psdDoors: { left: THREE.Group; right: THREE.Group; closedOffset: number }[];
-  inboundPsdDoors: { left: THREE.Group; right: THREE.Group; closedOffset: number }[];
-  stopMarker: THREE.Mesh;
 }
 
 export interface RiverBoat {
@@ -667,12 +648,10 @@ export function buildChattogramWorld(
   const roadTex = createRoadAsphaltTexture(maxAnisotropy);
   const facadeTex = createBuildingFacadeTexture(false, maxAnisotropy);
   const facadeLitTex = createBuildingFacadeTexture(true, maxAnisotropy);
-  const platformTex = createPlatformTileTexture(maxAnisotropy);
   const waterTex = createWaterTexture(maxAnisotropy);
   const grassTex = createTerrainGrassTexture(maxAnisotropy, 34, 34);
   const hillGrassTex = createTerrainGrassTexture(maxAnisotropy, 6, 4);
-  const canopyTex = createCanopyPanelTexture(maxAnisotropy);
-  disposables.push(concreteTex, roadTex, facadeTex, facadeLitTex, platformTex, waterTex, grassTex, hillGrassTex, canopyTex);
+  disposables.push(concreteTex, roadTex, facadeTex, facadeLitTex, waterTex, grassTex, hillGrassTex);
 
   const concreteMat = new THREE.MeshStandardMaterial({
     map: concreteTex,
@@ -747,45 +726,6 @@ export function buildChattogramWorld(
     metalness: 0.88,
     envMapIntensity: 1.25,
   });
-  const canopyMat = new THREE.MeshStandardMaterial({
-    map: canopyTex,
-    color: 0xd0d6da,
-    roughness: 0.44,
-    metalness: 0.45,
-    side: THREE.DoubleSide,
-    envMapIntensity: 0.85,
-  });
-  const skylightMat = new THREE.MeshStandardMaterial({
-    color: 0xb7e4f2,
-    roughness: 0.1,
-    metalness: 0.24,
-    transparent: true,
-    opacity: 0.48,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    envMapIntensity: 1.15,
-  });
-  const psdGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x89cbe0,
-    roughness: 0.08,
-    metalness: 0.25,
-    transparent: true,
-    opacity: 0.32,
-    depthWrite: false,
-    envMapIntensity: 1.15,
-  });
-  const tactileYellowMat = new THREE.MeshStandardMaterial({
-    color: 0xe3a80a,
-    roughness: 0.72,
-    metalness: 0.05,
-  });
-  const platformMat = new THREE.MeshStandardMaterial({
-    map: platformTex,
-    color: 0xf2f2ef,
-    roughness: 0.5,
-    metalness: 0.08,
-    envMapIntensity: 0.75,
-  });
   const streetLightBulbs: THREE.MeshBasicMaterial[] = [];
   const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff3cc });
   streetLightBulbs.push(bulbMat);
@@ -801,11 +741,6 @@ export function buildChattogramWorld(
     buildingMat,
     buildingLitMat,
     steelMat,
-    canopyMat,
-    skylightMat,
-    psdGlassMat,
-    tactileYellowMat,
-    platformMat,
     bulbMat
   );
 
@@ -1196,882 +1131,91 @@ export function buildChattogramWorld(
   markerCapInst.computeBoundingSphere();
   root.add(markerPostInst, markerCapInst);
 
-  // 3. Two-Way Arched Steel-Truss Skylight Stations (matching BOTH reference images!)
-  const stations: StationInstance[] = [];
-  const stationLen = 64;
-  const stationZMin = -50;
-  const stationZMax = 14;
-  const stationZCenter = (stationZMin + stationZMax) * 0.5; // -18
-  const platInnerX = 4.45; // Center bay [-4.45, +4.45] holds BOTH tracks (-2.65 & +2.65)!
-  const platWidth = 5.8;   // Wide tiled side platforms: [-10.25..-4.45] & [+4.45..+10.25]
-  const platOuterX = platInnerX + platWidth; // 10.25
-  const deckTopY = 0.72;
-
-  const trussWhiteMat = new THREE.MeshStandardMaterial({
-    color: 0xe6ecef,
-    roughness: 0.34,
-    metalness: 0.48,
-    envMapIntensity: 0.95,
+  // 3. Replacement station architecture. Gameplay positions and door offsets stay unchanged.
+  const stationAssembly = buildStations({
+    line,
+    curve,
+    totalLengthM,
+    root,
+    trackOffset: TRACK_OFFSET,
+    outboundDoorZ: PSD_DOOR_Z,
+    inboundDoorZ: INBOUND_PSD_DOOR_Z,
+    concreteMaterial: concreteMat,
+    maxAnisotropy,
   });
-  const stainlessMat = new THREE.MeshStandardMaterial({
-    color: 0xbac4ca,
-    roughness: 0.24,
-    metalness: 0.85,
-    envMapIntensity: 1.25,
-  });
-  const psdFrameMat = new THREE.MeshStandardMaterial({
-    color: 0x3b444c,
-    roughness: 0.3,
-    metalness: 0.78,
-    envMapIntensity: 1.1,
-  });
-  const psdTrimMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(line.colorHex),
-    roughness: 0.36,
-    metalness: 0.28,
-  });
-  const ledStripWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf7fcff });
-  const safetyGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x8fd6e8,
-    transparent: true,
-    opacity: 0.36,
-    roughness: 0.1,
-    metalness: 0.12,
-  });
-  const liftGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x73c5da,
-    transparent: true,
-    opacity: 0.42,
-    roughness: 0.08,
-    metalness: 0.2,
-    envMapIntensity: 1.15,
-  });
-  const stairTreadMat = new THREE.MeshStandardMaterial({
-    color: 0x39434b,
-    roughness: 0.72,
-    metalness: 0.28,
-  });
-  const concourseWallMat = new THREE.MeshStandardMaterial({
-    color: 0xefefe9,
-    roughness: 0.78,
-    metalness: 0.04,
-  });
-  const louverTex = createLouverWallTexture(maxAnisotropy);
-  const louverMat = new THREE.MeshStandardMaterial({
-    map: louverTex,
-    alphaTest: 0.35,
-    side: THREE.DoubleSide,
-    roughness: 0.48,
-    metalness: 0.45,
-  });
-  const benchWoodMat = new THREE.MeshStandardMaterial({
-    color: 0x5c6870,
-    roughness: 0.55,
-    metalness: 0.15,
-  });
-  const binSlotMat = new THREE.MeshStandardMaterial({
-    color: 0x1e252a,
-    roughness: 0.65,
-    metalness: 0.3,
-  });
-  const liftSignCanvas = document.createElement('canvas');
-  liftSignCanvas.width = 256;
-  liftSignCanvas.height = 96;
-  const lctx = liftSignCanvas.getContext('2d')!;
-  lctx.fillStyle = line.colorHex;
-  lctx.fillRect(0, 0, 256, 96);
-  lctx.strokeStyle = '#ffffff';
-  lctx.lineWidth = 4;
-  lctx.strokeRect(5, 5, 246, 86);
-  lctx.fillStyle = '#ffffff';
-  lctx.font = 'bold 34px sans-serif';
-  lctx.textAlign = 'center';
-  lctx.textBaseline = 'middle';
-  lctx.fillText('LIFT · লিফট', 128, 49);
-  const liftSignTex = new THREE.CanvasTexture(liftSignCanvas);
-  liftSignTex.colorSpace = THREE.SRGBColorSpace;
-  const liftSignMat = new THREE.MeshBasicMaterial({ map: liftSignTex });
-  const wayOutTex = createWayOutSignTexture(maxAnisotropy);
-  const wayOutMat = new THREE.MeshBasicMaterial({ map: wayOutTex });
-
-  disposables.push(
-    trussWhiteMat,
-    stainlessMat,
-    psdFrameMat,
-    psdTrimMat,
-    ledStripWhiteMat,
-    safetyGlassMat,
-    liftGlassMat,
-    stairTreadMat,
-    concourseWallMat,
-    louverTex,
-    louverMat,
-    benchWoodMat,
-    binSlotMat,
-    liftSignTex,
-    liftSignMat,
-    wayOutTex,
-    wayOutMat
-  );
-
+  const stations = stationAssembly.stations;
   const walkingNpcs: WalkingPlatformNpc[] = [];
+  const waiterEntries: {
+    stationIdx: number;
+    matrix: THREE.Matrix4;
+    shirt: number;
+    pants: number;
+    skin: number;
+  }[] = [];
+  const attireColors = [0x2a6f97, 0xd94848, 0x2d6a4f, 0xe9a13b, 0x6c4c9e, 0xeef3f5];
+  const waitingSpotsP1: [number, number][] = [
+    [-7.8, -41.0], [-6.9, -31.8], [-8.0, -25.4], [-7.0, -18.8],
+    [-7.8, -12.6], [-6.9, -6.5], [-7.6, 0.2], [-6.8, 7.2],
+  ];
+  const waitingSpotsP2: [number, number][] = [
+    [7.6, -38.5], [6.8, -28.0], [7.9, -18.5], [6.9, -9.2], [7.7, 2.5], [6.8, 8.0],
+  ];
+  const walkSpecs: { x: number; baseZ: number; range: number; speed: number; dir: 1 | -1 }[] = [
+    { x: -6.4, baseZ: -32.0, range: 6.2, speed: 1.25, dir: 1 },
+    { x: -8.3, baseZ: -17.5, range: 5.5, speed: 1.1, dir: -1 },
+    { x: -6.3, baseZ: -3.5, range: 5.2, speed: 1.35, dir: 1 },
+    { x: 6.4, baseZ: -29.0, range: 6.0, speed: 1.2, dir: 1 },
+    { x: 8.2, baseZ: -13.0, range: 5.6, speed: 1.08, dir: -1 },
+    { x: 6.5, baseZ: 1.0, range: 4.8, speed: 1.3, dir: -1 },
+  ];
 
-  // Arched elliptical steel-truss canopy parameters (high & spacious over BOTH platforms & BOTH tracks!)
-  const archRadius = 11.15;
-  const archScaleY = 0.56;
-  const archBaseY = 4.35;
-  const psdHalfHeight = 1.24; // Waist-high half-height PSD matching reference image 1!
-  const psdMidY = deckTopY + psdHalfHeight * 0.5;
-  const doorHalfOpen = DOOR_OPENING_WIDTH * 0.5;
-  const leafW = doorHalfOpen;
-
-  const sharedArchChordGeo = new THREE.TorusGeometry(archRadius, 0.14, 7, 24, Math.PI);
-  const sharedArchTopChordGeo = new THREE.TorusGeometry(archRadius + 0.55, 0.12, 7, 24, Math.PI);
-  const sharedUnitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
-  const sharedStanchionGeo = new THREE.BoxGeometry(0.085, 1.16, 0.085);
-  const sharedTreadGeo = new THREE.BoxGeometry(1.92, 0.08, 0.42);
-  const sharedLiftSignGeo = new THREE.PlaneGeometry(1.9, 0.72);
-  const sharedLiftIndMat = new THREE.MeshBasicMaterial({ color: 0x38f2c2 });
-  const sharedStopMarkerGeo = new THREE.BoxGeometry(3.4, 0.14, 3.0);
-  const sharedStopMarkerMat = new THREE.MeshBasicMaterial({
-    color: 0x26e0cf,
-    transparent: true,
-    opacity: 0.65,
-  });
-  // Half-height PSD leaf geometries (waist-high stainless base + clear glass + slim top rail)
-  const sharedPsdLeafGlassGeo = new THREE.BoxGeometry(0.05, psdHalfHeight - 0.52, leafW - 0.12);
-  const sharedPsdLeafBaseGeo = new THREE.BoxGeometry(0.11, 0.42, leafW);
-  const sharedPsdLeafTopGeo = new THREE.BoxGeometry(0.11, 0.09, leafW);
-  const sharedPsdLeafStileGeo = new THREE.BoxGeometry(0.1, psdHalfHeight, 0.07);
-  const sharedPsdLeafStripeGeo = new THREE.BoxGeometry(0.12, 0.06, leafW - 0.08);
-  disposables.push(
-    sharedArchChordGeo,
-    sharedArchTopChordGeo,
-    sharedUnitBoxGeo,
-    sharedStanchionGeo,
-    sharedTreadGeo,
-    sharedLiftSignGeo,
-    sharedLiftIndMat,
-    sharedStopMarkerGeo,
-    sharedStopMarkerMat,
-    sharedPsdLeafGlassGeo,
-    sharedPsdLeafBaseGeo,
-    sharedPsdLeafTopGeo,
-    sharedPsdLeafStileGeo,
-    sharedPsdLeafStripeGeo
-  );
-
-  // World-level InstancedMesh matrix collectors for ALL stations
-  const stArchLowMatrices: THREE.Matrix4[] = [];
-  const stArchTopMatrices: THREE.Matrix4[] = [];
-  const stTrussWebMatrices: THREE.Matrix4[] = [];
-  const stLedStripMatrices: THREE.Matrix4[] = [];
-  const stColMatrices: THREE.Matrix4[] = [];
-  const stCanopyPostMatrices: THREE.Matrix4[] = [];
-  const stRailGlassMatrices: THREE.Matrix4[] = [];
-  const stRailTopMatrices: THREE.Matrix4[] = [];
-  const stRailShoeMatrices: THREE.Matrix4[] = [];
-  const stPostMatrices: THREE.Matrix4[] = [];
-  const stTreadMatrices: THREE.Matrix4[] = [];
-  const stPsdGlassMatrices: THREE.Matrix4[] = [];
-  const stPsdStainlessMatrices: THREE.Matrix4[] = [];
-  const stPsdFrameMatrices: THREE.Matrix4[] = [];
-  const stLouverMatrices: THREE.Matrix4[] = [];
-  const stBenchTopMatrices: THREE.Matrix4[] = [];
-  const stBenchLegMatrices: THREE.Matrix4[] = [];
-  const stBinBodyMatrices: THREE.Matrix4[] = [];
-  const stBinLidMatrices: THREE.Matrix4[] = [];
-  const waiterEntries: { stationIdx: number; slotInStation: number; matrix: THREE.Matrix4; shirt: number; pants: number; skin: number }[] = [];
-
-  const _mLocal = new THREE.Matrix4();
-  const _mStation = new THREE.Matrix4();
-  const _mStair = new THREE.Matrix4();
-  const _mSeg = new THREE.Matrix4();
-  const _tmpDummy = new THREE.Object3D();
-  const _tmpQ = new THREE.Quaternion();
-  const _tmpE = new THREE.Euler();
-  const _tmpPos = new THREE.Vector3();
-  const _tmpScale = new THREE.Vector3();
-  const _tmpColor = new THREE.Color();
-  const pushWorldMatrix = (
-    list: THREE.Matrix4[],
-    parentM: THREE.Matrix4,
-    x: number,
-    y: number,
-    z: number,
-    rx: number,
-    ry: number,
-    rz: number,
-    sx = 1,
-    sy = 1,
-    sz = 1
-  ) => {
-    _tmpE.set(rx, ry, rz);
-    _tmpQ.setFromEuler(_tmpE);
-    _tmpPos.set(x, y, z);
-    _tmpScale.set(sx, sy, sz);
-    _mLocal.compose(_tmpPos, _tmpQ, _tmpScale);
-    list.push(new THREE.Matrix4().multiplyMatrices(parentM, _mLocal));
-  };
-
-  /** Reusable station builder: produces identical elevated Chattogram architecture for every station */
-  const buildStationAssembly = (si: number) => {
-    const sDef = line.stations[si];
-    const pos = curve.getPointAt(sDef.t);
-    const tan = curve.getTangentAt(sDef.t).normalize();
-    const yaw = Math.atan2(tan.x, tan.z);
-
-    const g = new THREE.Group();
-    g.position.copy(pos);
-    g.rotation.y = yaw;
-    g.updateMatrix();
-    _mStation.copy(g.matrix);
-
-    // 1. TWO full-length wide side platforms flanking BOTH parallel tracks!
-    const deckGeo = new THREE.BoxGeometry(platWidth, 0.72, stationLen);
-    disposables.push(deckGeo);
-    const deck1 = new THREE.Mesh(deckGeo, platformMat); // Platform 1 (Outbound, -X)
-    deck1.position.set(-(platInnerX + platWidth * 0.5), 0.36, stationZCenter);
-    deck1.receiveShadow = true;
-    g.add(deck1);
-
-    const deck2 = new THREE.Mesh(deckGeo, platformMat); // Platform 2 (Inbound, +X)
-    deck2.position.set(platInnerX + platWidth * 0.5, 0.36, stationZCenter);
-    deck2.receiveShadow = true;
-    g.add(deck2);
-
-    // 2. Bright yellow tactile paving strips along BOTH platform edges
-    const tactileGeo = new THREE.BoxGeometry(0.55, 0.03, stationLen - 1.2);
-    disposables.push(tactileGeo);
-    for (const side of [-1, 1] as const) {
-      const tac = new THREE.Mesh(tactileGeo, tactileYellowMat);
-      tac.position.set(side * (platInnerX + 0.58), deckTopY + 0.015, stationZCenter);
-      g.add(tac);
-    }
-
-    // 3. Elevated white concrete concourse deck, T-shaped piers over road & end wall signs (Image 3)
-    const concourseGeo = new THREE.BoxGeometry(platOuterX * 2 + 0.4, 2.5, stationLen - 4);
-    disposables.push(concourseGeo);
-    const concourse = new THREE.Mesh(concourseGeo, concourseWallMat);
-    concourse.position.set(0, -1.65, stationZCenter);
-    g.add(concourse);
-
-    // Crisp white concrete end parapet walls flanking the open beam bay (outside track clearance!)
-    const endWallW = platWidth + 0.35;
-    const endWallGeo = new THREE.BoxGeometry(endWallW, 2.55, 0.45);
-    const utilDoorGeo = new THREE.BoxGeometry(1.6, 1.85, 0.08);
-    disposables.push(endWallGeo, utilDoorGeo);
-    for (const side of [-1, 1] as const) {
-      const endWallF = new THREE.Mesh(endWallGeo, concourseWallMat);
-      endWallF.position.set(side * (platInnerX + platWidth * 0.5), -1.6, stationZMax - 1.85);
-      g.add(endWallF);
-      const endWallB = new THREE.Mesh(endWallGeo, concourseWallMat);
-      endWallB.position.set(side * (platInnerX + platWidth * 0.5), -1.6, stationZMin + 1.85);
-      g.add(endWallB);
-      // Recessed grey utility service door panel on outer platform end wall (Image 2 & 3)
-      const uDoor = new THREE.Mesh(utilDoorGeo, psdFrameMat);
-      uDoor.position.set(side * (platInnerX + platWidth * 0.58), deckTopY + 0.92, stationZMax - 0.6);
-      g.add(uDoor);
-    }
-
-    const fasciaTex = createConcourseFasciaTexture(sDef.name, sDef.bangla, maxAnisotropy);
-    const fasciaMat = new THREE.MeshBasicMaterial({ map: fasciaTex });
-    const fasciaGeo = new THREE.PlaneGeometry(platWidth * 1.15, 1.85);
-    const sideFasciaGeo = new THREE.PlaneGeometry(11.6, 2.1);
-    disposables.push(fasciaTex, fasciaMat, fasciaGeo, sideFasciaGeo);
-    // White end wall signs facing outward on Platform 1 & 2 ends (station's own Bangla + English name!)
-    const fasciaFront = new THREE.Mesh(fasciaGeo, fasciaMat);
-    fasciaFront.position.set(-(platInnerX + platWidth * 0.5), -1.5, stationZMax - 1.58);
-    g.add(fasciaFront);
-    const fasciaBack = new THREE.Mesh(fasciaGeo, fasciaMat);
-    fasciaBack.position.set(platInnerX + platWidth * 0.5, -1.5, stationZMin + 1.58);
-    fasciaBack.rotation.y = Math.PI;
-    g.add(fasciaBack);
-    const fasciaSide = new THREE.Mesh(sideFasciaGeo, fasciaMat);
-    fasciaSide.position.set(-platOuterX - 0.28, -1.5, stationZCenter);
-    fasciaSide.rotation.y = -Math.PI / 2;
-    g.add(fasciaSide);
-
-    // Grounded T-shaped concrete piers spanning beneath BOTH parallel tracks + side columns
-    for (const pz of [-42, -26, -10, 6]) {
-      // Central T-pier shaft in road median
-      pushWorldMatrix(stColMatrices, _mStation, 0, -pos.y * 0.5 - 1.45, pz, 0, 0, 0, 1.75, Math.max(1, pos.y - 2.9), 1.55);
-      // Wide T-pier crosshead cap spanning under both parallel beams
-      pushWorldMatrix(stColMatrices, _mStation, 0, -2.9, pz, 0, 0, 0, 19.6, 1.15, 1.7);
-      for (const px of [-8.8, 8.8]) {
-        pushWorldMatrix(stColMatrices, _mStation, px, -pos.y * 0.5 - 0.7, pz, 0, 0, 0, 1.2, Math.max(1, pos.y - 1.4), 1.2);
-      }
-    }
-
-    // 4. Exterior roof canopy vertical structural columns flanking BOTH side platforms
-    for (const pz of [-48, -36, -24, -12, 0, 12]) {
-      for (const sx of [-1, 1]) {
-        pushWorldMatrix(
-          stCanopyPostMatrices,
-          _mStation,
-          sx * (platOuterX - 0.25),
-          deckTopY + (archBaseY - deckTopY) * 0.5,
-          pz,
-          0,
-          0,
-          0,
-          0.32,
-          archBaseY - deckTopY + 0.35,
-          0.32
+  stations.forEach((station, stationIdx) => {
+    station.group.updateMatrixWorld(true);
+    const stationMatrix = station.group.matrixWorld;
+    const stationWaitSpots = [waitingSpotsP1, waitingSpotsP2];
+    stationWaitSpots.forEach((spots, sideIndex) => {
+      spots.forEach(([x, z], index) => {
+        const rotation = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(0, sideIndex === 0 ? Math.PI / 2 : -Math.PI / 2, 0)
         );
-      }
-    }
-
-    // 5. Exposed White/Silver Steel Truss Arches (double chords + diagonal web struts!)
-    for (let z = stationZMin + 2; z <= stationZMax - 2; z += 6.6) {
-      pushWorldMatrix(stArchLowMatrices, _mStation, 0, archBaseY, z, 0, 0, 0, 1, archScaleY, 1);
-      pushWorldMatrix(stArchTopMatrices, _mStation, 0, archBaseY, z, 0, 0, 0, 1, archScaleY, 1);
-      // Web struts between lower & upper chords across the vault
-      for (let wi = 1; wi <= 9; wi++) {
-        const a = Math.PI * (wi / 10);
-        const rMid = archRadius + 0.27;
-        const wx = Math.cos(a) * rMid;
-        const wy = archBaseY + Math.sin(a) * rMid * archScaleY;
-        pushWorldMatrix(stTrussWebMatrices, _mStation, wx, wy, z, 0, 0, a - Math.PI * 0.5, 0.12, 0.58, 0.12);
-      }
-    }
-
-    // Longitudinal roof purlins & skylight frame ribs
-    for (const ang of [0.16, 0.3, 0.4, 0.6, 0.7, 0.84]) {
-      const a = Math.PI * ang;
-      const px = Math.cos(a) * (archRadius + 0.05);
-      const py = archBaseY + Math.sin(a) * (archRadius + 0.05) * archScaleY;
-      pushWorldMatrix(stTrussWebMatrices, _mStation, px, py, stationZCenter, 0, 0, 0, 0.2, 0.2, stationLen + 0.5);
-    }
-
-    // Parallel rows of bright glowing white LED strip lights suspended above BOTH platforms!
-    for (const lx of [-7.2, -5.0, 5.0, 7.2]) {
-      const ly = archBaseY + Math.sqrt(Math.max(0, archRadius * archRadius - lx * lx)) * archScaleY - 0.65;
-      // Thin steel lighting catwalk beam
-      pushWorldMatrix(stTrussWebMatrices, _mStation, lx, ly + 0.12, stationZCenter, 0, 0, 0, 0.42, 0.08, stationLen - 4);
-      // Bright LED segments
-      for (let lz = stationZMin + 4; lz <= stationZMax - 4; lz += 5.2) {
-        pushWorldMatrix(stLedStripMatrices, _mStation, lx, ly, lz, 0, 0, 0, 0.18, 0.08, 3.8);
-      }
-    }
-
-    // 6. UV-mapped Elliptical Barrel-Vault Corrugated Grey Metal Roof + Central Glass Skylight
-    const buildEllipticalStrip = (
-      startAngle: number,
-      endAngle: number,
-      mat: THREE.Material
-    ): THREE.Mesh => {
-      const segs = 12;
-      const posArr: number[] = [];
-      const uvArr: number[] = [];
-      const idxArr: number[] = [];
-      const r = archRadius + 0.58;
-      const z0 = stationZMin - 0.8;
-      const z1 = stationZMax + 0.8;
-      for (let s = 0; s <= segs; s++) {
-        const frac = s / segs;
-        const a = startAngle + (endAngle - startAngle) * frac;
-        const x = Math.cos(a) * r;
-        const y = archBaseY + Math.sin(a) * r * archScaleY;
-        posArr.push(x, y, z0, x, y, z1);
-        // Map V along station length so corrugated ribs wrap over the curved arch
-        uvArr.push(frac * 1.6, 0, frac * 1.6, 1.0);
-        if (s < segs) {
-          const i0 = s * 2;
-          idxArr.push(i0, i0 + 1, i0 + 3, i0, i0 + 3, i0 + 2);
-        }
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
-      geo.setIndex(idxArr);
-      geo.computeVertexNormals();
-      disposables.push(geo);
-      return new THREE.Mesh(geo, mat);
-    };
-    g.add(buildEllipticalStrip(Math.PI * 0.02, Math.PI * 0.40, canopyMat));
-    g.add(buildEllipticalStrip(Math.PI * 0.40, Math.PI * 0.60, skylightMat)); // Central skylight!
-    g.add(buildEllipticalStrip(Math.PI * 0.60, Math.PI * 0.98, canopyMat));
-
-    // Louvred upper metallic side wall band under roof eaves (open air + authentic look, Images 1 & 2!)
-    for (const side of [-1, 1] as const) {
-      pushWorldMatrix(
-        stLouverMatrices,
-        _mStation,
-        side * (platOuterX - 0.1),
-        archBaseY - 0.42,
-        stationZCenter,
-        0,
-        side === -1 ? Math.PI / 2 : -Math.PI / 2,
-        0,
-        stationLen - 1.2,
-        1.25,
-        1
-      );
-    }
-
-    // Horizontal cross-ribs inside the central glass skylight strip
-    for (let z = stationZMin + 2; z <= stationZMax - 2; z += 3.3) {
-      pushWorldMatrix(
-        stTrussWebMatrices,
-        _mStation,
-        0,
-        archBaseY + (archRadius + 0.35) * archScaleY,
-        z,
-        0,
-        0,
-        0,
-        6.9,
-        0.1,
-        0.14
-      );
-    }
-
-    // 7. Full-perimeter waist-high glass & stainless-steel safety railings (BOTH platforms!)
-    const railH = 1.12;
-    const addGlassRailingSegment = (x0: number, z0: number, x1: number, z1: number) => {
-      const dx = x1 - x0;
-      const dz = z1 - z0;
-      const len = Math.hypot(dx, dz);
-      if (len < 0.25) return;
-      const cx = (x0 + x1) * 0.5;
-      const cz = (z0 + z1) * 0.5;
-      const ang = Math.atan2(dx, dz);
-      _tmpE.set(0, ang, 0);
-      _tmpQ.setFromEuler(_tmpE);
-      _tmpPos.set(cx, deckTopY, cz);
-      _tmpScale.set(1, 1, 1);
-      _mSeg.compose(_tmpPos, _tmpQ, _tmpScale).premultiply(_mStation);
-      pushWorldMatrix(stRailGlassMatrices, _mSeg, 0, railH * 0.5 + 0.02, 0, 0, 0, 0, 0.06, railH - 0.16, len - 0.12);
-      pushWorldMatrix(stRailTopMatrices, _mSeg, 0, railH, 0, 0, 0, 0, 0.11, 0.08, len);
-      pushWorldMatrix(stRailShoeMatrices, _mSeg, 0, 0.05, 0, 0, 0, 0, 0.12, 0.1, len);
-      const postCount = Math.max(2, Math.round(len / 3.5) + 1);
-      for (let pi = 0; pi < postCount; pi++) {
-        const pz = -len * 0.5 + (len * pi) / (postCount - 1);
-        pushWorldMatrix(stPostMatrices, _mSeg, 0, railH * 0.5, pz, 0, 0, 0, 1, 1, 1);
-      }
-    };
-
-    // Platform 1 (-X) outer edge with openings for Staircase (-27..-24.4), Lift (-14.2..-11.8), Footbridge (-3.5..0.5)
-    addGlassRailingSegment(-platOuterX, stationZMin + 0.15, -platOuterX, -27.0);
-    addGlassRailingSegment(-platOuterX, -24.4, -platOuterX, -14.2);
-    addGlassRailingSegment(-platOuterX, -11.8, -platOuterX, -3.5);
-    addGlassRailingSegment(-platOuterX, 0.5, -platOuterX, stationZMax - 0.15);
-    addGlassRailingSegment(-platOuterX, stationZMax - 0.12, -platInnerX, stationZMax - 0.12);
-    addGlassRailingSegment(-platOuterX, stationZMin + 0.12, -platInnerX, stationZMin + 0.12);
-
-    // Platform 2 (+X) outer edge with opening for opposite Staircase (-27..-24.4)
-    addGlassRailingSegment(platOuterX, stationZMin + 0.15, platOuterX, -27.0);
-    addGlassRailingSegment(platOuterX, -24.4, platOuterX, stationZMax - 0.15);
-    addGlassRailingSegment(platInnerX, stationZMax - 0.12, platOuterX, stationZMax - 0.12);
-    addGlassRailingSegment(platInnerX, stationZMin + 0.12, platOuterX, stationZMin + 0.12);
-
-    // 8. Covered Diagonal Staircases / Escalators descending from BOTH Platforms to boulevard below!
-    const buildCoveredStair = (side: -1 | 1) => {
-      const verticalDrop = pos.y + deckTopY;
-      const sx = side * (platOuterX + 1.25);
-      const stairLanding = new THREE.Mesh(
-        new THREE.BoxGeometry(2.5, 0.48, 2.7),
-        concreteMat
-      );
-      stairLanding.position.set(sx, deckTopY - 0.24, -25.7);
-      g.add(stairLanding);
-
-      const stairLenHoriz = 12.6;
-      const slopeLen = Math.hypot(stairLenHoriz, verticalDrop);
-      const slopeAngle = Math.atan2(verticalDrop, stairLenHoriz);
-      const stairGroup = new THREE.Group();
-      stairGroup.position.set(sx, deckTopY - verticalDrop * 0.5, -27.0 - stairLenHoriz * 0.5);
-      stairGroup.rotation.x = -slopeAngle;
-
-      const stairStringer = new THREE.Mesh(
-        new THREE.BoxGeometry(2.35, 0.52, slopeLen),
-        concreteMat
-      );
-      stairGroup.add(stairStringer);
-
-      // Sloped corrugated roof canopy covering the escalator/staircase (matching reference image 2!)
-      const stairRoof = new THREE.Mesh(
-        new THREE.BoxGeometry(2.65, 0.16, slopeLen + 0.6),
-        canopyMat
-      );
-      stairRoof.position.set(0, 2.55, 0);
-      stairGroup.add(stairRoof);
-
-      stairGroup.updateMatrix();
-      _mStair.multiplyMatrices(_mStation, stairGroup.matrix);
-      for (let ti = 0; ti < 18; ti++) {
-        const f = ti / 17 - 0.5;
-        pushWorldMatrix(stTreadMatrices, _mStair, 0, 0.28, f * (slopeLen - 0.8), 0, 0, 0, 1, 1, 1);
-      }
-
-      for (const edge of [-1.1, 1.1]) {
-        const sideGlass = new THREE.Mesh(
-          new THREE.BoxGeometry(0.08, 1.15, slopeLen),
-          safetyGlassMat
+        const local = new THREE.Matrix4().compose(
+          new THREE.Vector3(x, 0.72, z),
+          rotation,
+          new THREE.Vector3(1, 1, 1)
         );
-        sideGlass.position.set(edge, 0.8, 0);
-        stairGroup.add(sideGlass);
-        const sideRail = new THREE.Mesh(
-          new THREE.BoxGeometry(0.14, 0.1, slopeLen + 0.1),
-          stainlessMat
-        );
-        sideRail.position.set(edge, 1.4, 0);
-        stairGroup.add(sideRail);
-      }
-      g.add(stairGroup);
-    };
-    buildCoveredStair(-1);
-    buildCoveredStair(1);
-
-    // 9. Tall Glass-Sided Elevator (Lift) Tower descending to boulevard sidewalk (Platform 1 side!)
-    const liftH = pos.y + 4.0;
-    const liftX = -(platOuterX + 1.25);
-    const liftZ = -13.0;
-    const liftW = 2.45;
-    const liftGroup = new THREE.Group();
-    liftGroup.position.set(liftX, -pos.y + liftH * 0.5, liftZ);
-
-    const liftGlass = new THREE.Mesh(
-      new THREE.BoxGeometry(liftW - 0.16, liftH - 0.5, liftW - 0.16),
-      liftGlassMat
-    );
-    liftGroup.add(liftGlass);
-
-    for (const cx of [-liftW * 0.5, liftW * 0.5]) {
-      for (const cz of [-liftW * 0.5, liftW * 0.5]) {
-        const col = new THREE.Mesh(
-          new THREE.BoxGeometry(0.18, liftH, 0.18),
-          stainlessMat
-        );
-        col.position.set(cx, 0, cz);
-        liftGroup.add(col);
-      }
-    }
-    const liftCap = new THREE.Mesh(
-      new THREE.BoxGeometry(liftW + 0.35, 0.42, liftW + 0.35),
-      trussWhiteMat
-    );
-    liftCap.position.y = liftH * 0.5 + 0.1;
-    liftGroup.add(liftCap);
-
-    const cab = new THREE.Mesh(
-      new THREE.BoxGeometry(liftW - 0.52, 2.2, liftW - 0.52),
-      psdFrameMat
-    );
-    cab.position.y = deckTopY + 1.1 - (-pos.y + liftH * 0.5);
-    liftGroup.add(cab);
-
-    const signTopLocalY = deckTopY + 2.55 - (-pos.y + liftH * 0.5);
-    const signIn = new THREE.Mesh(sharedLiftSignGeo, liftSignMat);
-    signIn.position.set(liftW * 0.5 + 0.06, signTopLocalY, 0);
-    signIn.rotation.y = Math.PI / 2;
-    liftGroup.add(signIn);
-    const signOut = new THREE.Mesh(sharedLiftSignGeo, liftSignMat);
-    signOut.position.set(-liftW * 0.5 - 0.06, signTopLocalY, 0);
-    signOut.rotation.y = -Math.PI / 2;
-    liftGroup.add(signOut);
-    const indicatorBox = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 0.22, 0.55),
-      sharedLiftIndMat
-    );
-    indicatorBox.position.set(liftW * 0.5 + 0.05, signTopLocalY - 0.58, 0);
-    liftGroup.add(indicatorBox);
-    g.add(liftGroup);
-
-    // 10. External Elevated Pedestrian Footbridge extending across road with truss sides & support pier (Image 3)
-    const bridgeLen = 14.5;
-    const bridgeX = -(platOuterX + bridgeLen * 0.5);
-    const bridgeDeck = new THREE.Mesh(
-      new THREE.BoxGeometry(bridgeLen, 0.42, 3.6),
-      concreteMat
-    );
-    bridgeDeck.position.set(bridgeX, deckTopY - 0.21, -1.5);
-    g.add(bridgeDeck);
-    const bridgeRoof = new THREE.Mesh(
-      new THREE.BoxGeometry(bridgeLen + 0.4, 0.16, 4.1),
-      canopyMat
-    );
-    bridgeRoof.position.set(bridgeX, deckTopY + 3.05, -1.5);
-    g.add(bridgeRoof);
-    for (const bz of [-3.2, 0.2]) {
-      const bGlass = new THREE.Mesh(
-        new THREE.BoxGeometry(bridgeLen, 1.35, 0.08),
-        safetyGlassMat
-      );
-      bGlass.position.set(bridgeX, deckTopY + 0.72, bz);
-      g.add(bGlass);
-      // Steel truss top/bottom chords & vertical/diagonal ribs (zero extra draw calls!)
-      pushWorldMatrix(stTrussWebMatrices, _mStation, bridgeX, deckTopY + 2.9, bz, 0, 0, 0, bridgeLen, 0.14, 0.14);
-      for (let bx = -platOuterX - 1.5; bx >= -platOuterX - bridgeLen + 0.5; bx -= 2.4) {
-        pushWorldMatrix(stTrussWebMatrices, _mStation, bx, deckTopY + 1.45, bz, 0, 0, 0, 0.12, 2.9, 0.12);
-        pushWorldMatrix(stTrussWebMatrices, _mStation, bx - 1.2, deckTopY + 1.45, bz, 0, 0, 0.72, 0.09, 3.1, 0.09);
-      }
-    }
-    // Far-side concrete support pier grounded cleanly to road sidewalk (y = 0)
-    pushWorldMatrix(
-      stColMatrices,
-      _mStation,
-      -(platOuterX + bridgeLen - 1.2),
-      -pos.y * 0.5 + deckTopY * 0.5 - 0.2,
-      -1.5,
-      0,
-      0,
-      0,
-      1.15,
-      Math.max(1, pos.y + deckTopY - 0.4),
-      1.6
-    );
-
-    // 11. Hanging Deep-Teal Bilingual Signage, White "বাহির | WAY OUT" & Amber LED Arrival Boards!
-    const nextDestName = line.stations[Math.min(line.stations.length - 1, si + 1)].name;
-    const next2DestName = line.stations[Math.min(line.stations.length - 1, si + 2)].name;
-    const prevDestName = line.stations[Math.max(0, si - 1)].name;
-    const prev2DestName = line.stations[Math.max(0, si - 2)].name;
-
-    const p1SignTex = createPlatformSignTexture(sDef.name, sDef.bangla, 1, line.colorHex, maxAnisotropy);
-    const p2SignTex = createPlatformSignTexture(sDef.name, sDef.bangla, 2, line.colorHex, maxAnisotropy);
-    const led1Tex = createLedArrivalBoardTexture(1, nextDestName, next2DestName, maxAnisotropy);
-    const led2Tex = createLedArrivalBoardTexture(2, prevDestName, prev2DestName, maxAnisotropy);
-    const stationSignTex = createStationSignTexture(sDef.name, sDef.bangla, line.colorHex, maxAnisotropy);
-
-    const p1SignMat = new THREE.MeshBasicMaterial({ map: p1SignTex });
-    const p2SignMat = new THREE.MeshBasicMaterial({ map: p2SignTex });
-    const led1Mat = new THREE.MeshBasicMaterial({ map: led1Tex });
-    const led2Mat = new THREE.MeshBasicMaterial({ map: led2Tex });
-    const portalSignMat = new THREE.MeshBasicMaterial({ map: stationSignTex });
-    disposables.push(p1SignTex, p2SignTex, led1Tex, led2Tex, stationSignTex, p1SignMat, p2SignMat, led1Mat, led2Mat, portalSignMat);
-
-    const hangSignGeo = new THREE.BoxGeometry(3.8, 0.72, 0.12);
-    const wayOutGeo = new THREE.BoxGeometry(1.75, 0.58, 0.1);
-    const ledBoardGeo = new THREE.BoxGeometry(2.85, 0.86, 0.16);
-    disposables.push(hangSignGeo, wayOutGeo, ledBoardGeo);
-
-    for (const sz of [-34, -8]) {
-      // Platform 1 (-X) hanging bilingual sign + rods
-      const s1 = new THREE.Mesh(hangSignGeo, p1SignMat);
-      s1.position.set(-7.15, 4.15, sz);
-      g.add(s1);
-      // Platform 2 (+X) hanging bilingual sign
-      const s2 = new THREE.Mesh(hangSignGeo, p2SignMat);
-      s2.position.set(7.15, 4.15, sz);
-      g.add(s2);
-    }
-
-    // Hanging "বাহির | WAY OUT" signs near staircase & lift openings
-    const wo1 = new THREE.Mesh(wayOutGeo, wayOutMat);
-    wo1.position.set(-8.6, 3.85, -22.5);
-    g.add(wo1);
-    const wo2 = new THREE.Mesh(wayOutGeo, wayOutMat);
-    wo2.position.set(8.6, 3.85, -22.5);
-    g.add(wo2);
-
-    // Suspended Dark Amber LED Arrival Boards over BOTH platforms
-    const lb1 = new THREE.Mesh(ledBoardGeo, led1Mat);
-    lb1.position.set(-6.45, 3.62, -16.2);
-    g.add(lb1);
-    const lb2 = new THREE.Mesh(ledBoardGeo, led2Mat);
-    lb2.position.set(6.45, 3.62, -16.2);
-    g.add(lb2);
-
-    // Overhead entrance portal station name sign (both ends of canopy)
-    const portalSignF = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.5, 0.24), portalSignMat);
-    portalSignF.position.set(0, archBaseY + archRadius * archScaleY - 0.8, stationZMax + 0.35);
-    g.add(portalSignF);
-    const portalSignB = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.5, 0.24), portalSignMat);
-    portalSignB.position.set(0, archBaseY + archRadius * archScaleY - 0.8, stationZMin - 0.35);
-    g.add(portalSignB);
-
-    // 12. Half-Height Platform Screen Doors (PSD) inside dedicated distance-culled group!
-    const psdGroup = new THREE.Group();
-    psdGroup.userData.dynamic = true;
-    g.add(psdGroup);
-
-    const buildPsdLeaf = (): THREE.Group => {
-      const leaf = new THREE.Group();
-      const glass = new THREE.Mesh(sharedPsdLeafGlassGeo, psdGlassMat);
-      glass.position.y = deckTopY + 0.42 + (psdHalfHeight - 0.52) * 0.5;
-      leaf.add(glass);
-      const basePanel = new THREE.Mesh(sharedPsdLeafBaseGeo, stainlessMat);
-      basePanel.position.y = deckTopY + 0.21;
-      leaf.add(basePanel);
-      const topRail = new THREE.Mesh(sharedPsdLeafTopGeo, stainlessMat);
-      topRail.position.y = deckTopY + psdHalfHeight - 0.045;
-      leaf.add(topRail);
-      const stileInner = new THREE.Mesh(sharedPsdLeafStileGeo, psdFrameMat);
-      stileInner.position.set(0, psdMidY, leafW * 0.5 - 0.035);
-      leaf.add(stileInner);
-      const stileOuter = new THREE.Mesh(sharedPsdLeafStileGeo, psdFrameMat);
-      stileOuter.position.set(0, psdMidY, -leafW * 0.5 + 0.035);
-      leaf.add(stileOuter);
-      const stripe = new THREE.Mesh(sharedPsdLeafStripeGeo, psdTrimMat);
-      stripe.position.y = deckTopY + 0.72;
-      leaf.add(stripe);
-      // Merge identical-material pairs inside leaf (6 -> 4 meshes)
-      disposables.push(...mergeStaticGroup(leaf));
-      return leaf;
-    };
-
-    const buildPlatformPsdLine = (
-      psdX: number,
-      slideOffsetDir: -1 | 1,
-      doorListZ: number[]
-    ): { left: THREE.Group; right: THREE.Group; closedOffset: number }[] => {
-      const doorsArr: { left: THREE.Group; right: THREE.Group; closedOffset: number }[] = [];
-      const addFixedHalfPsd = (zStart: number, zEnd: number) => {
-        const segLen = zEnd - zStart;
-        if (segLen <= 0.12) return;
-        const cz = (zStart + zEnd) * 0.5;
-        pushWorldMatrix(stPsdStainlessMatrices, _mStation, psdX, deckTopY + 0.24, cz, 0, 0, 0, 0.12, 0.48, segLen);
-        pushWorldMatrix(stPsdGlassMatrices, _mStation, psdX, deckTopY + 0.84, cz, 0, 0, 0, 0.06, psdHalfHeight - 0.58, segLen - 0.08);
-        pushWorldMatrix(stPsdStainlessMatrices, _mStation, psdX, deckTopY + psdHalfHeight - 0.04, cz, 0, 0, 0, 0.14, 0.08, segLen);
-        for (const ez of [zStart + 0.05, zEnd - 0.05]) {
-          pushWorldMatrix(stPsdFrameMatrices, _mStation, psdX, psdMidY, ez, 0, 0, 0, 0.14, psdHalfHeight, 0.1);
-        }
-      };
-
-      let cursorZ = stationZMin + 0.4;
-      for (const doorZ of doorListZ) {
-        if (doorZ - doorHalfOpen < stationZMin + 0.4 || doorZ + doorHalfOpen > stationZMax - 0.4) continue;
-        addFixedHalfPsd(cursorZ, doorZ - doorHalfOpen);
-
-        const dL = buildPsdLeaf();
-        dL.position.set(psdX + slideOffsetDir * 0.08, 0, doorZ - leafW * 0.5);
-        psdGroup.add(dL);
-        const dR = buildPsdLeaf();
-        dR.position.set(psdX + slideOffsetDir * 0.08, 0, doorZ + leafW * 0.5);
-        psdGroup.add(dR);
-
-        doorsArr.push({ left: dL, right: dR, closedOffset: doorZ });
-        cursorZ = doorZ + doorHalfOpen;
-      }
-      addFixedHalfPsd(cursorZ, stationZMax - 0.4);
-      return doorsArr;
-    };
-
-    const psdDoors = buildPlatformPsdLine(-(platInnerX + 0.03), -1, PSD_DOOR_Z);
-    const inboundPsdDoors = buildPlatformPsdLine(platInnerX + 0.03, 1, INBOUND_PSD_DOOR_Z);
-
-    // Glowing teal Stopping Zone Target Marker aligned strictly on Outbound Track (station x = -TRACK_OFFSET)
-    const stopMarker = new THREE.Mesh(sharedStopMarkerGeo, sharedStopMarkerMat);
-    stopMarker.position.set(-TRACK_OFFSET, 0.08, 0);
-    stopMarker.userData.dynamic = true;
-    g.add(stopMarker);
-
-    // 13. Static waiting commuters collected into global InstancedMeshes (6 draw calls for ALL 84!)
-    const attireColors = [0x2a6f97, 0xd94848, 0x2d6a4f, 0xe9a13b, 0x6c4c9e, 0xeef3f5];
-    const waitingSpotsP1: [number, number][] = [
-      [-7.8, -41.0], [-6.9, -31.8], [-8.0, -25.4], [-7.0, -18.8],
-      [-7.8, -12.6], [-6.9, -6.5], [-7.6, 0.2], [-6.8, 7.2],
-    ];
-    let slotInStation = 0;
-    waitingSpotsP1.forEach(([wx, wz], n) => {
-      _tmpE.set(0, Math.PI / 2, 0);
-      _tmpQ.setFromEuler(_tmpE);
-      _tmpPos.set(wx, deckTopY, wz);
-      _tmpScale.set(1, 1, 1);
-      _mLocal.compose(_tmpPos, _tmpQ, _tmpScale);
-      waiterEntries.push({
-        stationIdx: si,
-        slotInStation: slotInStation++,
-        matrix: new THREE.Matrix4().multiplyMatrices(_mStation, _mLocal),
-        shirt: attireColors[(n + sDef.name.length) % attireColors.length],
-        pants: n % 2 === 0 ? 0x24303a : 0x3b352c,
-        skin: 0xc68e67,
+        const shirtIndex = (index + sideIndex * 3 + station.def.name.length) % attireColors.length;
+        waiterEntries.push({
+          stationIdx,
+          matrix: new THREE.Matrix4().multiplyMatrices(stationMatrix, local),
+          shirt: attireColors[shirtIndex],
+          pants: index % 2 === 0 ? 0x24303a : 0x3b352c,
+          skin: 0xc68e67,
+        });
       });
     });
 
-    const waitingSpotsP2: [number, number][] = [
-      [7.6, -38.5], [6.8, -28.0], [7.9, -18.5], [6.9, -9.2], [7.7, 2.5], [6.8, 8.0],
-    ];
-    waitingSpotsP2.forEach(([wx, wz], n) => {
-      _tmpE.set(0, -Math.PI / 2, 0);
-      _tmpQ.setFromEuler(_tmpE);
-      _tmpPos.set(wx, deckTopY, wz);
-      _tmpScale.set(1, 1, 1);
-      _mLocal.compose(_tmpPos, _tmpQ, _tmpScale);
-      waiterEntries.push({
-        stationIdx: si,
-        slotInStation: slotInStation++,
-        matrix: new THREE.Matrix4().multiplyMatrices(_mStation, _mLocal),
-        shirt: attireColors[(n + 3 + sDef.name.length) % attireColors.length],
-        pants: n % 2 === 0 ? 0x2c3640 : 0x3b3228,
-        skin: 0xc68e67,
-      });
-    });
-
-    // Walking commuters inside dedicated distance-culled group per station
-    const npcGroup = new THREE.Group();
-    npcGroup.userData.dynamic = true;
-    g.add(npcGroup);
-
-    const walkSpecs: { x: number; baseZ: number; range: number; speed: number; dir: 1 | -1 }[] = [
-      { x: -6.4, baseZ: -32.0, range: 6.2, speed: 1.25, dir: 1 },
-      { x: -8.3, baseZ: -17.5, range: 5.5, speed: 1.1, dir: -1 },
-      { x: -6.3, baseZ: -3.5, range: 5.2, speed: 1.35, dir: 1 },
-      { x: 6.4, baseZ: -29.0, range: 6.0, speed: 1.2, dir: 1 },
-      { x: 8.2, baseZ: -13.0, range: 5.6, speed: 1.08, dir: -1 },
-      { x: 6.5, baseZ: 1.0, range: 4.8, speed: 1.3, dir: -1 },
-    ];
-    walkSpecs.forEach((ws, wi) => {
-      const fig = createCommuterFigure(
-        attireColors[(wi * 2 + sDef.name.length + 1) % attireColors.length],
-        wi % 2 === 0 ? 0x22303c : 0x3f362c
+    walkSpecs.forEach((spec, npcIdx) => {
+      const figure = createCommuterFigure(
+        attireColors[(npcIdx * 2 + station.def.name.length + 1) % attireColors.length],
+        npcIdx % 2 === 0 ? 0x22303c : 0x3f362c
       );
-      fig.root.position.set(ws.x, deckTopY, ws.baseZ);
-      fig.root.rotation.y = ws.dir === 1 ? 0 : Math.PI;
-      npcGroup.add(fig.root);
+      figure.root.position.set(spec.x, 0.72, spec.baseZ);
+      figure.root.rotation.y = spec.dir === 1 ? 0 : Math.PI;
+      station.npcGroup.add(figure.root);
       walkingNpcs.push({
-        figure: fig,
-        stationIdx: si,
-        npcIdx: wi,
-        x: ws.x,
-        baseZ: ws.baseZ,
-        range: ws.range,
-        speed: ws.speed,
-        phase: wi * 1.7 + sDef.name.length * 0.4,
-        dir: ws.dir,
+        figure,
+        stationIdx,
+        npcIdx,
+        x: spec.x,
+        baseZ: spec.baseZ,
+        range: spec.range,
+        speed: spec.speed,
+        phase: npcIdx * 1.7 + station.def.name.length * 0.4,
+        dir: spec.dir,
       });
     });
+  });
 
-    // 13b. Platform benches & cylindrical stainless steel waste bins (Images 1 & 2, clear of boarding gap & camera!)
-    for (const side of [-1, 1] as const) {
-      for (const bz of [-40.0, -21.0, 2.5]) {
-        const bx = side * 8.95;
-        pushWorldMatrix(stBenchTopMatrices, _mStation, bx, deckTopY + 0.44, bz, 0, 0, 0, 0.56, 0.08, 2.15);
-        pushWorldMatrix(stBenchLegMatrices, _mStation, bx, deckTopY + 0.21, bz - 0.8, 0, 0, 0, 0.48, 0.42, 0.1);
-        pushWorldMatrix(stBenchLegMatrices, _mStation, bx, deckTopY + 0.21, bz + 0.8, 0, 0, 0, 0.48, 0.42, 0.1);
-      }
-      for (const tz of [-35.5, -16.5, 6.2]) {
-        const tx = side * 9.05;
-        pushWorldMatrix(stBinBodyMatrices, _mStation, tx, deckTopY + 0.42, tz, 0, 0, 0, 1, 1, 1);
-        pushWorldMatrix(stBinLidMatrices, _mStation, tx, deckTopY + 0.84, tz, 0, 0, 0, 1, 1, 1);
-      }
-    }
-
-    // Merge all static structural meshes within THIS station (preserving per-station frustum culling!)
-    disposables.push(...mergeStaticGroup(g));
-
-    root.add(g);
-    stations.push({
-      def: sDef,
-      distanceM: sDef.t * totalLengthM,
-      worldPos: pos.clone(),
-      group: g,
-      psdGroup,
-      npcGroup,
-      psdDoors,
-      inboundPsdDoors,
-      stopMarker,
-    });
-  };
-
-  for (let si = 0; si < line.stations.length; si++) {
-    buildStationAssembly(si);
-  }
-
-  // Round-robin sort waiting commuters so reducing InstancedMesh.count trims evenly from EVERY station!
-  waiterEntries.sort((a, b) => a.slotInStation - b.slotInStation || a.stationIdx - b.stationIdx);
   const totalWaiters = waiterEntries.length;
   const waiterMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
   const waiterHairMat = new THREE.MeshLambertMaterial({ color: 0x1b1a1c });
@@ -2117,34 +1261,26 @@ export function buildChattogramWorld(
     { geo: wShoeL, color: 0xffffff },
     { geo: wShoeR, color: 0xffffff },
   ]);
-
   const waitShirtInst = new THREE.InstancedMesh(wShirtGeo, waiterMat, Math.max(1, totalWaiters));
   const waitPantsInst = new THREE.InstancedMesh(wPantsGeo, waiterMat, Math.max(1, totalWaiters));
   const waitHeadInst = new THREE.InstancedMesh(wHeadGeo, waiterMat, Math.max(1, totalWaiters));
   const waitHairShoeInst = new THREE.InstancedMesh(wHairShoeGeo, waiterHairMat, Math.max(1, totalWaiters));
-  for (let i = 0; i < totalWaiters; i++) {
-    const e = waiterEntries[i];
-    waitShirtInst.setMatrixAt(i, e.matrix);
-    waitPantsInst.setMatrixAt(i, e.matrix);
-    waitHeadInst.setMatrixAt(i, e.matrix);
-    waitHairShoeInst.setMatrixAt(i, e.matrix);
-    waitShirtInst.setColorAt(i, _tmpColor.setHex(e.shirt));
-    waitPantsInst.setColorAt(i, _tmpColor.setHex(e.pants));
-    waitHeadInst.setColorAt(i, _tmpColor.setHex(e.skin));
+  const _waitColor = new THREE.Color();
+  waiterEntries.forEach((entry, index) => {
+    waitShirtInst.setMatrixAt(index, entry.matrix);
+    waitPantsInst.setMatrixAt(index, entry.matrix);
+    waitHeadInst.setMatrixAt(index, entry.matrix);
+    waitHairShoeInst.setMatrixAt(index, entry.matrix);
+    waitShirtInst.setColorAt(index, _waitColor.setHex(entry.shirt));
+    waitPantsInst.setColorAt(index, _waitColor.setHex(entry.pants));
+    waitHeadInst.setColorAt(index, _waitColor.setHex(entry.skin));
+  });
+  for (const inst of [waitShirtInst, waitPantsInst, waitHeadInst, waitHairShoeInst]) {
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.count = totalWaiters;
+    inst.computeBoundingSphere();
   }
-  if (waitShirtInst.instanceColor) waitShirtInst.instanceColor.needsUpdate = true;
-  if (waitPantsInst.instanceColor) waitPantsInst.instanceColor.needsUpdate = true;
-  if (waitHeadInst.instanceColor) waitHeadInst.instanceColor.needsUpdate = true;
-  waitShirtInst.count = totalWaiters;
-  waitPantsInst.count = totalWaiters;
-  waitHeadInst.count = totalWaiters;
-  waitHairShoeInst.count = totalWaiters;
-  waitShirtInst.computeBoundingSphere();
-  waitPantsInst.computeBoundingSphere();
-  waitHeadInst.computeBoundingSphere();
-  waitHairShoeInst.computeBoundingSphere();
   root.add(waitShirtInst, waitPantsInst, waitHeadInst, waitHairShoeInst);
-
   wTorsoGeo.dispose();
   wArmGeo.dispose();
   wArmL.dispose();
@@ -2158,52 +1294,6 @@ export function buildChattogramWorld(
   wShoeL.dispose();
   wShoeR.dispose();
   disposables.push(waiterMat, waiterHairMat, wShirtGeo, wPantsGeo, wHeadGeo, wHairShoeGeo);
-
-  // Batch ALL repeated station arches, trusses, LED strips, columns, railings, treads & PSDs into world-level InstancedMeshes!
-  const flushMatrices = (
-    geo: THREE.BufferGeometry,
-    mat: THREE.Material,
-    mats: THREE.Matrix4[]
-  ) => {
-    if (mats.length === 0) return;
-    const inst = new THREE.InstancedMesh(geo, mat, mats.length);
-    for (let i = 0; i < mats.length; i++) inst.setMatrixAt(i, mats[i]);
-    inst.computeBoundingSphere();
-    root.add(inst);
-  };
-  flushMatrices(sharedArchChordGeo, trussWhiteMat, stArchLowMatrices);
-  flushMatrices(sharedArchTopChordGeo, trussWhiteMat, stArchTopMatrices);
-  flushMatrices(sharedUnitBoxGeo, trussWhiteMat, stTrussWebMatrices);
-  flushMatrices(sharedUnitBoxGeo, ledStripWhiteMat, stLedStripMatrices);
-  flushMatrices(sharedUnitBoxGeo, concreteMat, stColMatrices);
-  flushMatrices(sharedUnitBoxGeo, trussWhiteMat, stCanopyPostMatrices);
-  flushMatrices(sharedUnitBoxGeo, safetyGlassMat, stRailGlassMatrices);
-  flushMatrices(sharedUnitBoxGeo, stainlessMat, stRailTopMatrices);
-  flushMatrices(sharedUnitBoxGeo, psdFrameMat, stRailShoeMatrices);
-  flushMatrices(sharedStanchionGeo, stainlessMat, stPostMatrices);
-  flushMatrices(sharedTreadGeo, stairTreadMat, stTreadMatrices);
-  flushMatrices(sharedUnitBoxGeo, psdGlassMat, stPsdGlassMatrices);
-  flushMatrices(sharedUnitBoxGeo, stainlessMat, stPsdStainlessMatrices);
-  flushMatrices(sharedUnitBoxGeo, psdFrameMat, stPsdFrameMatrices);
-
-  const louverPlaneGeo = new THREE.PlaneGeometry(1, 1);
-  const binBodyGeo = new THREE.CylinderGeometry(0.22, 0.21, 0.84, 12);
-  const binLidGeo = new THREE.CylinderGeometry(0.21, 0.22, 0.08, 12);
-  disposables.push(louverPlaneGeo, binBodyGeo, binLidGeo);
-
-  const makeManagedInst = (geo: THREE.BufferGeometry, mat: THREE.Material, mats: THREE.Matrix4[]) => {
-    const inst = new THREE.InstancedMesh(geo, mat, Math.max(1, mats.length));
-    for (let i = 0; i < mats.length; i++) inst.setMatrixAt(i, mats[i]);
-    inst.count = mats.length;
-    inst.computeBoundingSphere();
-    root.add(inst);
-    return inst;
-  };
-  const louverInst = makeManagedInst(louverPlaneGeo, louverMat, stLouverMatrices);
-  const benchTopInst = makeManagedInst(sharedUnitBoxGeo, benchWoodMat, stBenchTopMatrices);
-  const benchLegInst = makeManagedInst(sharedUnitBoxGeo, stainlessMat, stBenchLegMatrices);
-  const binBodyInst = makeManagedInst(binBodyGeo, stainlessMat, stBinBodyMatrices);
-  const binLidInst = makeManagedInst(binLidGeo, binSlotMat, stBinLidMatrices);
 
   const boats: RiverBoat[] = [];
   buildingLitMat.vertexColors = true;
@@ -2236,6 +1326,7 @@ export function buildChattogramWorld(
   const cloudGeo = new THREE.SphereGeometry(22, 8, 6);
   disposables.push(cloudMat, cloudGeo);
   const cloudInst = new THREE.InstancedMesh(cloudGeo, cloudMat, 16 * 3);
+  const _tmpDummy = new THREE.Object3D();
   let configuredCloudCount = 48;
   let cloudyWeather = false;
   let clIdx = 0;
@@ -2354,11 +1445,7 @@ export function buildChattogramWorld(
     rainGeo.setDrawRange(0, (isLow ? Math.floor(rainCount * 0.32) : rainCount) * 2);
     osmCity.setLowQuality(isLow);
     osmCity.setDensity(cfg.cityDensity);
-    louverInst.visible = !isLow;
-    binBodyInst.visible = !isLow;
-    binLidInst.visible = !isLow;
-    benchTopInst.count = isLow ? Math.floor(stBenchTopMatrices.length * 0.5) : stBenchTopMatrices.length;
-    benchLegInst.count = isLow ? Math.floor(stBenchLegMatrices.length * 0.5) : stBenchLegMatrices.length;
+    stationAssembly.setLowQuality(isLow);
     maxNpcDistSq = cfg.maxNpcDist * cfg.maxNpcDist;
     maxPsdDistSq = cfg.maxPsdDist * cfg.maxPsdDist;
     maxNpcsPerStation = cfg.maxNpcsPerStation;
@@ -2435,6 +1522,7 @@ export function buildChattogramWorld(
 
   const dispose = () => {
     osmCity.dispose();
+    stationAssembly.dispose();
     for (const d of disposables) {
       d.dispose();
     }
