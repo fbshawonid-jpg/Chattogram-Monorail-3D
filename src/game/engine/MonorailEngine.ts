@@ -91,14 +91,14 @@ const WEATHER_PRESETS: Record<
 > = {
   afternoon: {
     bgHex: 0xaad6ec,
-    fogHex: 0xc2e2f0,
-    fogDensity: 0.00145,
-    sunHex: 0xfff1d2,
-    sunInt: 2.35,
-    hemiSky: 0x9bd2f5,
+    fogHex: 0xd7c3a5,
+    fogDensity: 0.00175,
+    sunHex: 0xffd9ad,
+    sunInt: 1.9,
+    hemiSky: 0x829eae,
     hemiGround: 0x5c7f4e,
-    hemiInt: 1.05,
-    exposure: 1.12,
+    hemiInt: 0.82,
+    exposure: 0.88,
     isNight: false,
     isRain: false,
     // Off in bright daylight so sky and white walls never wash out
@@ -236,28 +236,28 @@ function buildSkyEnvironmentScene(): THREE.Scene {
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#2a6aa6');
-  grad.addColorStop(0.32, '#78bce0');
-  grad.addColorStop(0.49, '#f2e8d4');
-  grad.addColorStop(0.52, '#a7b89c');
+  grad.addColorStop(0.0, '#244a68');
+  grad.addColorStop(0.32, '#648ca0');
+  grad.addColorStop(0.47, '#d8c2a2');
+  grad.addColorStop(0.52, '#9a9b7e');
   grad.addColorStop(0.75, '#4c664a');
   grad.addColorStop(1.0, '#2b342e');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 256);
 
   // Soft sunlit glare lobe + subtle wispy afternoon clouds
-  const sunGrad = ctx.createRadialGradient(340, 72, 4, 340, 72, 68);
-  sunGrad.addColorStop(0, 'rgba(255, 248, 224, 0.95)');
-  sunGrad.addColorStop(0.4, 'rgba(255, 232, 185, 0.45)');
-  sunGrad.addColorStop(1, 'rgba(255, 232, 185, 0)');
+  const sunGrad = ctx.createRadialGradient(340, 108, 3, 340, 108, 76);
+  sunGrad.addColorStop(0, 'rgba(255, 226, 184, 0.78)');
+  sunGrad.addColorStop(0.4, 'rgba(245, 194, 145, 0.34)');
+  sunGrad.addColorStop(1, 'rgba(245, 194, 145, 0)');
   ctx.fillStyle = sunGrad;
   ctx.fillRect(0, 0, 512, 180);
 
-  ctx.fillStyle = 'rgba(255, 252, 245, 0.35)';
+  ctx.fillStyle = 'rgba(245, 232, 210, 0.28)';
   ctx.beginPath();
-  ctx.ellipse(140, 88, 70, 14, 0, 0, Math.PI * 2);
-  ctx.ellipse(250, 96, 52, 11, 0, 0, Math.PI * 2);
-  ctx.ellipse(420, 82, 62, 12, 0, 0, Math.PI * 2);
+  ctx.ellipse(140, 112, 70, 14, 0, 0, Math.PI * 2);
+  ctx.ellipse(250, 116, 52, 11, 0, 0, Math.PI * 2);
+  ctx.ellipse(420, 106, 62, 12, 0, 0, Math.PI * 2);
   ctx.fill();
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -277,7 +277,7 @@ function buildSkyEnvironmentScene(): THREE.Scene {
 
 function createSkyBackgroundTexture(mode: WeatherMode): THREE.CanvasTexture {
   const palettes: Record<WeatherMode, [string, string, string]> = {
-    afternoon: ['#286ca7', '#81c4e5', '#f6dfb5'],
+    afternoon: ['#244a68', '#7294a1', '#d7b58d'],
     cloudy: ['#647985', '#a2afb3', '#cbc9bd'],
     'morning-fog': ['#a8c3d0', '#c8d6d4', '#f1e6d3'],
     sunset: ['#694f67', '#d88e70', '#f4bd86'],
@@ -298,24 +298,38 @@ function createSkyBackgroundTexture(mode: WeatherMode): THREE.CanvasTexture {
   context.fillRect(0, 0, canvas.width, canvas.height);
 
   if (mode !== 'night') {
-    const cloudOpacity = mode === 'cloudy' || mode === 'rain' ? 0.52 : 0.24;
+    const cloudOpacity = mode === 'cloudy' || mode === 'rain' ? 0.52 : 0.3;
     context.save();
-    context.filter = 'blur(15px)';
-    context.fillStyle = `rgba(247, 248, 244, ${cloudOpacity})`;
+    context.filter = 'blur(18px)';
     for (let index = 0; index < 19; index += 1) {
       const x = (index * 173 + 41) % canvas.width;
       const y = 95 + ((index * 67) % 145);
       const width = 50 + (index % 5) * 18;
+      context.fillStyle = `rgba(78, 91, 96, ${cloudOpacity * 0.22})`;
       context.beginPath();
-      context.ellipse(x, y, width, 13 + (index % 3) * 5, 0, 0, Math.PI * 2);
+      context.ellipse(x, y + 7, width * 0.92, 17 + (index % 3) * 5, 0, 0, Math.PI * 2);
       context.fill();
+      context.fillStyle = `rgba(247, 241, 228, ${cloudOpacity})`;
+      for (const offset of [-0.48, 0, 0.48]) {
+        context.beginPath();
+        context.ellipse(
+          x + width * offset,
+          y,
+          width * (offset === 0 ? 0.62 : 0.52),
+          13 + (index % 3) * 5,
+          0,
+          0,
+          Math.PI * 2
+        );
+        context.fill();
+      }
     }
     context.restore();
 
     if (mode === 'afternoon' || mode === 'sunset' || mode === 'morning-fog') {
-      const sun = context.createRadialGradient(710, 205, 4, 710, 205, 115);
-      sun.addColorStop(0, 'rgba(255, 244, 218, 0.62)');
-      sun.addColorStop(1, 'rgba(255, 236, 199, 0)');
+      const sun = context.createRadialGradient(710, 232, 4, 710, 232, 145);
+      sun.addColorStop(0, 'rgba(255, 221, 176, 0.5)');
+      sun.addColorStop(1, 'rgba(255, 213, 166, 0)');
       context.fillStyle = sun;
       context.fillRect(560, 55, 300, 300);
     }
@@ -527,7 +541,7 @@ export class MonorailEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 0.88;
     this.lastPixelRatio = this.getTargetPixelRatio();
     this.renderer.setPixelRatio(this.lastPixelRatio);
     this.renderer.shadowMap.enabled =
@@ -662,11 +676,11 @@ export class MonorailEngine {
     this.camera.add(this.windshieldDrops);
 
     // Warm sun key light + cool sky/green ground HemisphereLight fill + subtle AmbientLight
-    this.ambientLight = new THREE.AmbientLight(0xdcebf5, 0.35);
+    this.ambientLight = new THREE.AmbientLight(0xdcebf5, 0.24);
     this.scene.add(this.ambientLight);
 
     this.sunLight = new THREE.DirectionalLight(wp.sunHex, wp.sunInt);
-    this.sunLight.position.set(120, 180, 90);
+    this.sunLight.position.set(120, 75, 90);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.radius = 4;
@@ -2338,7 +2352,7 @@ export class MonorailEngine {
         }
         const lp = this.rig.cars[0].position;
         this.stepAiTrains(dt);
-        this.sunLight.position.set(lp.x + 120, 180, lp.z + 90);
+        this.sunLight.position.set(lp.x + 120, 75, lp.z + 90);
         this.sunLight.target.position.set(lp.x, 0, lp.z);
         this.world.updateWorld(
           dt,
@@ -2422,7 +2436,7 @@ export class MonorailEngine {
         this.positionTrainOnSpline(curTrackDist);
         this.stepAiTrains(dt);
         const lp = this.rig.cars[0].position;
-        this.sunLight.position.set(lp.x + 120, 180, lp.z + 90);
+        this.sunLight.position.set(lp.x + 120, 75, lp.z + 90);
         this.sunLight.target.position.set(lp.x, 0, lp.z);
         this.world.updateWorld(
           dt,
@@ -2479,7 +2493,7 @@ export class MonorailEngine {
         }
         const lp = this.rig.cars[0].position;
         this.stepAiTrains(dt);
-        this.sunLight.position.set(lp.x + 120, 180, lp.z + 90);
+        this.sunLight.position.set(lp.x + 120, 75, lp.z + 90);
         this.sunLight.target.position.set(lp.x, 0, lp.z);
         this.world.updateWorld(
           dt,
@@ -2651,7 +2665,7 @@ export class MonorailEngine {
         this.positionTrainOnSpline(newTrackDist);
         this.stepAiTrains(dt);
         const lp = this.rig.cars[0].position;
-        this.sunLight.position.set(lp.x + 120, 180, lp.z + 90);
+        this.sunLight.position.set(lp.x + 120, 75, lp.z + 90);
         this.sunLight.target.position.set(lp.x, 0, lp.z);
         this.world.updateWorld(
           dt,
@@ -2871,7 +2885,7 @@ export class MonorailEngine {
     this.positionTrainOnSpline(this.physics.distanceM);
     this.stepAiTrains(dt);
     const lp = this.rig.cars[0].position;
-    this.sunLight.position.set(lp.x + 120, 180, lp.z + 90);
+    this.sunLight.position.set(lp.x + 120, 75, lp.z + 90);
     this.sunLight.target.position.set(lp.x, 0, lp.z);
 
     this.world.updateWorld(
