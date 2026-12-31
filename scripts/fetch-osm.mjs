@@ -1,6 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { packOsmSections } from './pack-osm-sections.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = path.join(ROOT, 'public', 'data');
@@ -416,26 +417,15 @@ async function main() {
   }
 
   await mkdir(DATA_DIR, { recursive: true });
-  for (const [name, features] of Object.entries(collections)) {
-    const output = {
-      type: 'FeatureCollection',
-      attribution: '© OpenStreetMap contributors',
-      features,
-    };
-    const outputPath = path.join(DATA_DIR, `${name}.json`);
-    await writeFile(outputPath, JSON.stringify(output));
-    console.log(`${path.relative(ROOT, outputPath)}: ${features.length} features`);
-  }
   const { routes: roadRoutes, routeWarnings } = routeOnRoads(routeConfig, elements);
   routeConfig.routes = roadRoutes;
   routeConfig.routeWarnings = routeWarnings;
   await writeFile(ROUTES_FILE, `${JSON.stringify(routeConfig, null, 2)}\n`);
-  const routesOutput = {
-    attribution: '© OpenStreetMap contributors',
-    routes: roadRoutes,
-    warnings: routeWarnings,
-  };
-  await writeFile(path.join(DATA_DIR, 'routes.json'), JSON.stringify(routesOutput));
+  await packOsmSections(collections, routeConfig);
+  for (const name of Object.keys(collections)) {
+    await rm(path.join(DATA_DIR, `${name}.json`), { force: true });
+  }
+  await rm(path.join(DATA_DIR, 'routes.json'), { force: true });
   for (const warning of routeWarnings) console.warn(`Route geometry note: ${warning}`);
   console.log(`Processed ${elements.length} unique OSM elements.`);
 }

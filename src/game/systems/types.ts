@@ -6,7 +6,7 @@ export type AppPhase = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type CameraMode = 'cockpit' | 'chase' | 'passenger' | 'orbit';
 
-export type WeatherMode = 'afternoon' | 'sunset' | 'night' | 'rain';
+export type WeatherMode = 'afternoon' | 'cloudy' | 'morning-fog' | 'sunset' | 'night' | 'rain';
 
 export type TicketType = 'single' | 'day' | 'monthly';
 
@@ -53,7 +53,7 @@ export interface LineDef {
   baseFare: number;
   maxSpeedKmh: number;
   stations: StationDef[];
-  /** 3D spline control points [x, y, z] in meters */
+  /** Legacy geometry retained to preserve the existing playable line distance. */
   waypoints: [number, number, number][];
   /** Geographic route centerline [longitude, latitude] for the network map */
   mapRoute: [number, number][];

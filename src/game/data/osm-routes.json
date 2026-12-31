@@ -4112,6 +4112,11 @@
       "firingibazar"
     ]
   },
+  "stationTs": {
+    "line1": [0.04, 0.24, 0.44, 0.62, 0.78, 0.95],
+    "line2": [0.05, 0.25, 0.48, 0.68, 0.84, 0.96],
+    "line3": [0.05, 0.27, 0.48, 0.68, 0.83, 0.96]
+  },
   "corridors": {
     "line1": "Arakan Road, CDA Avenue, Sheikh Mujib Road, and the airport corridor",
     "line2": "Dhaka–Chattogram Highway, Nimtoli Road, and Sadarghat Road",

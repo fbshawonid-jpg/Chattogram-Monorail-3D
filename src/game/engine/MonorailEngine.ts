@@ -103,6 +103,34 @@ const WEATHER_PRESETS: Record<
     // Off in bright daylight so sky and white walls never wash out
     bloom: { strength: 0.0, radius: 0.35, threshold: 1.35 },
   },
+  cloudy: {
+    bgHex: 0x9ba9ae,
+    fogHex: 0xaab7bb,
+    fogDensity: 0.0018,
+    sunHex: 0xdce1df,
+    sunInt: 0.82,
+    hemiSky: 0x9eafb8,
+    hemiGround: 0x505950,
+    hemiInt: 0.9,
+    exposure: 1.02,
+    isNight: false,
+    isRain: false,
+    bloom: { strength: 0.08, radius: 0.4, threshold: 1.1 },
+  },
+  'morning-fog': {
+    bgHex: 0xc2d0cf,
+    fogHex: 0xc7d2d0,
+    fogDensity: 0.0034,
+    sunHex: 0xffe7c1,
+    sunInt: 1.35,
+    hemiSky: 0xc5d9e0,
+    hemiGround: 0x747b6d,
+    hemiInt: 1.0,
+    exposure: 1.04,
+    isNight: false,
+    isRain: false,
+    bloom: { strength: 0.05, radius: 0.45, threshold: 1.2 },
+  },
   sunset: {
     bgHex: 0xe69f73,
     fogHex: 0xdca07b,
@@ -243,6 +271,68 @@ function buildSkyEnvironmentScene(): THREE.Scene {
   return envScene;
 }
 
+function createSkyBackgroundTexture(mode: WeatherMode): THREE.CanvasTexture {
+  const palettes: Record<WeatherMode, [string, string, string]> = {
+    afternoon: ['#286ca7', '#81c4e5', '#f6dfb5'],
+    cloudy: ['#647985', '#a2afb3', '#cbc9bd'],
+    'morning-fog': ['#a8c3d0', '#c8d6d4', '#f1e6d3'],
+    sunset: ['#694f67', '#d88e70', '#f4bd86'],
+    night: ['#071526', '#163653', '#26394a'],
+    rain: ['#586b77', '#82939b', '#aeb8b7'],
+  };
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 512;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Could not create the sky background canvas.');
+  const palette = palettes[mode];
+  const gradient = context.createLinearGradient(0, 0, 0, canvas.height);
+  gradient.addColorStop(0, palette[0]);
+  gradient.addColorStop(0.52, palette[1]);
+  gradient.addColorStop(1, palette[2]);
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (mode !== 'night') {
+    const cloudOpacity = mode === 'cloudy' || mode === 'rain' ? 0.52 : 0.24;
+    context.save();
+    context.filter = 'blur(15px)';
+    context.fillStyle = `rgba(247, 248, 244, ${cloudOpacity})`;
+    for (let index = 0; index < 19; index += 1) {
+      const x = (index * 173 + 41) % canvas.width;
+      const y = 95 + ((index * 67) % 145);
+      const width = 50 + (index % 5) * 18;
+      context.beginPath();
+      context.ellipse(x, y, width, 13 + (index % 3) * 5, 0, 0, Math.PI * 2);
+      context.fill();
+    }
+    context.restore();
+
+    if (mode === 'afternoon' || mode === 'sunset' || mode === 'morning-fog') {
+      const sun = context.createRadialGradient(710, 205, 4, 710, 205, 115);
+      sun.addColorStop(0, 'rgba(255, 244, 218, 0.62)');
+      sun.addColorStop(1, 'rgba(255, 236, 199, 0)');
+      context.fillStyle = sun;
+      context.fillRect(560, 55, 300, 300);
+    }
+  } else {
+    context.fillStyle = 'rgba(225, 236, 248, 0.55)';
+    for (let index = 0; index < 70; index += 1) {
+      const x = (index * 131 + 19) % canvas.width;
+      const y = (index * 71 + 23) % 210;
+      context.fillRect(x, y, 1.4, 1.4);
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
 function detectSoftwareGl(): boolean {
   try {
     const probe = document.createElement('canvas');
@@ -269,10 +359,14 @@ export class MonorailEngine {
   private speedLines: THREE.LineSegments;
   private speedLineMat: THREE.LineBasicMaterial;
   private speedLineGeo: THREE.BufferGeometry;
+  private windshieldDrops: THREE.Points;
+  private windshieldDropGeo: THREE.BufferGeometry;
+  private windshieldDropMat: THREE.PointsMaterial;
   private currentFov = 58;
   private fog: THREE.FogExp2;
   private pmrem: THREE.PMREMGenerator;
   private envTex: THREE.Texture;
+  private skyBackground: THREE.CanvasTexture;
   private isSoftwareGl: boolean;
   private isMobileDevice: boolean;
   private lastPixelRatio = 1;
@@ -421,14 +515,15 @@ export class MonorailEngine {
     this.renderer.setPixelRatio(this.lastPixelRatio);
     this.renderer.shadowMap.enabled =
       !this.isSoftwareGl && this.toggles.dynamicShadows && this.activeQuality !== 'low';
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.VSMShadowMap;
     this.renderer.setSize(container.clientWidth || 1280, container.clientHeight || 720);
     this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     const wp = WEATHER_PRESETS[this.weather];
-    this.scene.background = new THREE.Color(wp.bgHex);
+    this.skyBackground = createSkyBackgroundTexture(this.weather);
+    this.scene.background = this.skyBackground;
     this.fog = new THREE.FogExp2(wp.fogHex, wp.fogDensity);
     this.scene.fog = this.fog;
 
@@ -521,6 +616,34 @@ export class MonorailEngine {
     this.speedLines.frustumCulled = false;
     this.camera.add(this.speedLines);
 
+    const dropCount = 48;
+    const dropPositions = new Float32Array(dropCount * 3);
+    for (let index = 0; index < dropCount; index += 1) {
+      dropPositions[index * 3] = (Math.random() - 0.5) * 2.5;
+      dropPositions[index * 3 + 1] = (Math.random() - 0.5) * 1.5;
+      dropPositions[index * 3 + 2] = -1.25;
+    }
+    this.windshieldDropGeo = new THREE.BufferGeometry();
+    this.windshieldDropGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(dropPositions, 3)
+    );
+    this.windshieldDropMat = new THREE.PointsMaterial({
+      color: 0xc8e7f3,
+      size: 3,
+      sizeAttenuation: false,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    this.windshieldDrops = new THREE.Points(
+      this.windshieldDropGeo,
+      this.windshieldDropMat
+    );
+    this.windshieldDrops.frustumCulled = false;
+    this.windshieldDrops.visible = false;
+    this.camera.add(this.windshieldDrops);
+
     // Warm sun key light + cool sky/green ground HemisphereLight fill + subtle AmbientLight
     this.ambientLight = new THREE.AmbientLight(0xdcebf5, 0.35);
     this.scene.add(this.ambientLight);
@@ -529,6 +652,8 @@ export class MonorailEngine {
     this.sunLight.position.set(120, 180, 90);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.radius = 4;
+    this.sunLight.shadow.blurSamples = 4;
     this.sunLight.shadow.camera.near = 20;
     this.sunLight.shadow.camera.far = 380;
     this.sunLight.shadow.camera.left = -52;
@@ -577,6 +702,12 @@ export class MonorailEngine {
     this.scene.add(this.world.root);
     this.world.setStopMarkersVisible(this.toggles.stoppingZoneMarker);
     this.world.setNightMode(WEATHER_PRESETS[this.weather].isNight);
+    this.world.setWetness(WEATHER_PRESETS[this.weather].isRain);
+    this.world.setCloudiness(
+      this.weather === 'cloudy' ||
+      this.weather === 'morning-fog' ||
+      this.weather === 'rain'
+    );
 
     this.rig = buildMonorailRig(this.livery, {
       lineCode: line.code,
@@ -1511,11 +1642,10 @@ export class MonorailEngine {
   public applyWeather(mode: WeatherMode): void {
     this.weather = mode;
     const p = WEATHER_PRESETS[mode];
-    if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.setHex(p.bgHex);
-    } else {
-      this.scene.background = new THREE.Color(p.bgHex);
-    }
+    const oldBackground = this.skyBackground;
+    this.skyBackground = createSkyBackgroundTexture(mode);
+    this.scene.background = this.skyBackground;
+    oldBackground.dispose();
     this.fog.color.setHex(p.fogHex);
     this.fog.density = p.fogDensity;
     this.sunLight.color.setHex(p.sunHex);
@@ -1525,6 +1655,10 @@ export class MonorailEngine {
     this.hemiLight.intensity = p.hemiInt;
     this.renderer.toneMappingExposure = p.exposure;
     this.world?.setNightMode(p.isNight);
+    this.world?.setWetness(p.isRain);
+    this.world?.setCloudiness(
+      mode === 'cloudy' || mode === 'morning-fog' || mode === 'rain'
+    );
     if (p.isNight) {
       this.headlightsOn = true;
       this.rig?.setHeadlights(true);
@@ -1650,15 +1784,12 @@ export class MonorailEngine {
   ): void {
     if (!this.world) return;
     const { curve, totalLengthM } = this.world;
+    const leadDistance = Math.max(4, Math.min(totalLengthM - 4, leadDistanceM));
 
     for (let i = 0; i < rig.cars.length; i++) {
-      const rawDist = inbound
-        ? leadDistanceM + i * rig.carSpacing
-        : leadDistanceM - i * rig.carSpacing;
-      const carDist = Math.max(4, Math.min(totalLengthM - 4, rawDist));
-      const u = carDist / totalLengthM;
-      curve.getPointAt(u, _carPos);
-      curve.getTangentAt(u, _carTan).normalize();
+      const worldOffset = (inbound ? 1 : -1) * i * rig.carSpacing;
+      curve.getPointAtWorldOffset(leadDistance, worldOffset, _carPos);
+      curve.getTangentAtWorldOffset(leadDistance, worldOffset, _carTan);
       _trackRight.crossVectors(_carTan, _worldUp).normalize();
 
       const car = rig.cars[i];
@@ -1867,6 +1998,27 @@ export class MonorailEngine {
       attr.needsUpdate = true;
     }
 
+    const showWindshieldDrops =
+      this.phase === 'playing' &&
+      this.cameraMode === 'cockpit' &&
+      WEATHER_PRESETS[this.weather].isRain &&
+      this.toggles.rainWeatherEffects;
+    const visibleDropCount = this.activeQuality === 'low' ? 12 : 48;
+    this.windshieldDrops.visible = showWindshieldDrops;
+    this.windshieldDropGeo.setDrawRange(0, visibleDropCount);
+    if (showWindshieldDrops) {
+      const attr = this.windshieldDropGeo.getAttribute('position') as THREE.BufferAttribute;
+      for (let index = 0; index < visibleDropCount; index += 1) {
+        let y = attr.getY(index) - dt * (this.wipersOn ? 0.12 : 0.025);
+        if (y < -0.8) {
+          y = 0.8 + Math.random() * 0.3;
+          attr.setX(index, (Math.random() - 0.5) * 2.5);
+        }
+        attr.setY(index, y);
+      }
+      attr.needsUpdate = true;
+    }
+
     if (this.cameraMode === 'cockpit') {
       _desiredCamPos
         .copy(lead.position)
@@ -2056,7 +2208,8 @@ export class MonorailEngine {
         this.elapsed,
         WEATHER_PRESETS[this.weather].isRain,
         this.rig.cars[0].position,
-        this.camera.position
+        this.camera.position,
+        titleDist
       );
       this.updateCamera(dt);
       this.audio.updateContinuous({
@@ -2122,7 +2275,8 @@ export class MonorailEngine {
           this.elapsed,
           WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects,
           lp,
-          this.camera.position
+          this.camera.position,
+          trackDist
         );
         this.updateCamera(dt);
         this.audio.updateContinuous({
@@ -2205,7 +2359,8 @@ export class MonorailEngine {
           this.elapsed,
           WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects,
           lp,
-          this.camera.position
+          this.camera.position,
+          curTrackDist
         );
         this.updateCamera(dt);
         this.audio.updateContinuous({
@@ -2261,7 +2416,8 @@ export class MonorailEngine {
           this.elapsed,
           WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects,
           lp,
-          this.camera.position
+          this.camera.position,
+          trackDist
         );
         this.updateCamera(dt);
         this.emitHud(false);
@@ -2432,7 +2588,8 @@ export class MonorailEngine {
           this.elapsed,
           WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects,
           lp,
-          this.camera.position
+          this.camera.position,
+          newTrackDist
         );
         this.updateCamera(dt);
         this.audio.updateContinuous({
@@ -2652,7 +2809,8 @@ export class MonorailEngine {
       this.elapsed,
       WEATHER_PRESETS[this.weather].isRain && this.toggles.rainWeatherEffects,
       lp,
-      this.camera.position
+      this.camera.position,
+      this.physics.distanceM
     );
     this.updateCamera(dt);
 
@@ -2918,6 +3076,8 @@ export class MonorailEngine {
     this.audio.dispose();
     this.speedLineGeo.dispose();
     this.speedLineMat.dispose();
+    this.windshieldDropGeo.dispose();
+    this.windshieldDropMat.dispose();
     this.world?.dispose();
     this.rig?.dispose();
     this.disposeAiTrains();
@@ -2930,6 +3090,7 @@ export class MonorailEngine {
     this.composer = null;
     this.composerTarget = null;
     this.envTex.dispose();
+    this.skyBackground.dispose();
     this.pmrem.dispose();
     this.renderer.dispose();
     if (el.parentNode) el.parentNode.removeChild(el);

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { LineDef, StationDef } from '../systems/types';
 import { mergeColoredParts, mergeStaticGroup } from '../utils/mergeStatic';
+import { createOsmCityStreamer } from './osmCity';
+import { roundPolyline } from './roundPolyline';
 import {
   createBuildingFacadeTexture,
   createCanopyPanelTexture,
@@ -240,7 +242,7 @@ export interface WorldGraphicsConfig {
 
 export interface ChattogramWorld {
   root: THREE.Group;
-  curve: THREE.CatmullRomCurve3;
+  curve: StationAlignedRouteCurve;
   totalLengthM: number;
   stations: StationInstance[];
   traffic: TrafficVehicle[];
@@ -249,22 +251,397 @@ export interface ChattogramWorld {
   buildingLitMat: THREE.MeshStandardMaterial;
   streetLightBulbs: THREE.MeshBasicMaterial[];
   rainLines: THREE.LineSegments;
-  waterMesh: THREE.Mesh;
   waterTexture: THREE.CanvasTexture;
   cloudsGroup: THREE.Group;
   setDoorProgressForStation: (stationIdx: number, progress: number) => void;
   setInboundDoorProgressForStation: (stationIdx: number, progress: number) => void;
   setStopMarkersVisible: (visible: boolean) => void;
   setNightMode: (isNight: boolean) => void;
+  setWetness: (isWet: boolean) => void;
+  setCloudiness: (cloudy: boolean) => void;
   setGraphicsConfig: (cfg: WorldGraphicsConfig) => void;
   updateWorld: (
     dt: number,
     elapsed: number,
     isRaining: boolean,
     rainCenter: THREE.Vector3,
-    cameraPos?: THREE.Vector3
+    cameraPos?: THREE.Vector3,
+    trackDistanceM?: number
   ) => void;
   dispose: () => void;
+}
+
+interface RouteCurveSegment {
+  startT: number;
+  endT: number;
+  curve: RoundedPolylineCurve;
+  startGeographicM: number;
+  lengthM: number;
+}
+
+class RoundedPolylineCurve extends THREE.Curve<THREE.Vector3> {
+  private readonly cumulativeLengths: number[];
+  private readonly lengthM: number;
+
+  constructor(private readonly points: THREE.Vector3[]) {
+    super();
+    this.cumulativeLengths = [0];
+    for (let index = 1; index < points.length; index += 1) {
+      this.cumulativeLengths.push(
+        this.cumulativeLengths[index - 1] + points[index - 1].distanceTo(points[index])
+      );
+    }
+    this.lengthM = this.cumulativeLengths.at(-1) ?? 0;
+  }
+
+  public override getPoint(t: number, target = new THREE.Vector3()): THREE.Vector3 {
+    return this.getPointAt(t, target);
+  }
+
+  public override getPointAt(u: number, target = new THREE.Vector3()): THREE.Vector3 {
+    const distance = THREE.MathUtils.clamp(u, 0, 1) * this.lengthM;
+    let low = 1;
+    let high = this.cumulativeLengths.length - 1;
+    while (low < high) {
+      const middle = Math.floor((low + high) * 0.5);
+      if (this.cumulativeLengths[middle] < distance) low = middle + 1;
+      else high = middle;
+    }
+    const start = this.points[low - 1];
+    const end = this.points[low];
+    const span = this.cumulativeLengths[low] - this.cumulativeLengths[low - 1];
+    const ratio = span ? (distance - this.cumulativeLengths[low - 1]) / span : 0;
+    return target.copy(start).lerp(end, ratio);
+  }
+
+  public override getLength(): number {
+    return this.lengthM;
+  }
+}
+
+export class StationAlignedRouteCurve extends THREE.Curve<THREE.Vector3> {
+  public readonly geographicLengthM: number;
+  private readonly segments: RouteCurveSegment[];
+  private readonly simulationLengthM: number;
+  private readonly firstPoint = new THREE.Vector3();
+  private readonly secondPoint = new THREE.Vector3();
+
+  constructor(line: LineDef, simulationLengthM: number) {
+    super();
+    this.simulationLengthM = simulationLengthM;
+    const cityOriginLongitude = 91.8;
+    const cityOriginLatitude = 22.35;
+    const longitudeScale = 111_320 * Math.cos((cityOriginLatitude * Math.PI) / 180);
+    const routePoints = line.mapRoute.map(([longitude, latitude]) =>
+      new THREE.Vector3(
+        (longitude - cityOriginLongitude) * longitudeScale,
+        9.5,
+        -(latitude - cityOriginLatitude) * 111_320
+      )
+    );
+    const stationPoints = line.stations.map(({ mapPosition: [longitude, latitude] }) =>
+      new THREE.Vector3(
+        (longitude - cityOriginLongitude) * longitudeScale,
+        9.5,
+        -(latitude - cityOriginLatitude) * 111_320
+      )
+    );
+    const isStationPoint = (point: THREE.Vector3) =>
+      stationPoints.some((station) => station.distanceTo(point) < 0.05);
+    for (let index = 1; index < routePoints.length - 1;) {
+      if (routePoints[index - 1].distanceTo(routePoints[index + 1]) >= 8) {
+        index += 1;
+        continue;
+      }
+      if (isStationPoint(routePoints[index])) {
+        routePoints.splice(
+          isStationPoint(routePoints[index + 1]) ? index - 1 : index + 1,
+          1
+        );
+      } else if (isStationPoint(routePoints[index - 1])) {
+        routePoints.splice(index + 1, 1);
+      } else {
+        routePoints.splice(index, 1);
+      }
+      index = Math.max(1, index - 1);
+    }
+    for (let index = 1; index < routePoints.length;) {
+      if (routePoints[index - 1].distanceTo(routePoints[index]) >= 1) {
+        index += 1;
+        continue;
+      }
+      if (isStationPoint(routePoints[index]) && !isStationPoint(routePoints[index - 1])) {
+        routePoints.splice(index - 1, 1);
+      } else {
+        routePoints.splice(index, 1);
+      }
+      index = Math.max(1, index - 1);
+    }
+    for (const stationPoint of stationPoints) {
+      while (true) {
+        const stationIndex = routePoints.findIndex(
+          (point) => point.distanceTo(stationPoint) < 0.05
+        );
+        if (stationIndex <= 0 || stationIndex >= routePoints.length - 1) break;
+        let previousIndex = stationIndex;
+        let nextIndex = stationIndex;
+        let previousDistance = 0;
+        let nextDistance = 0;
+        while (previousIndex > 0 && previousDistance < 80) {
+          previousDistance += routePoints[previousIndex].distanceTo(routePoints[previousIndex - 1]);
+          previousIndex -= 1;
+        }
+        while (nextIndex < routePoints.length - 1 && nextDistance < 80) {
+          nextDistance += routePoints[nextIndex].distanceTo(routePoints[nextIndex + 1]);
+          nextIndex += 1;
+        }
+        if (
+          previousDistance < 80 ||
+          nextDistance < 80 ||
+          routePoints[previousIndex].distanceTo(routePoints[nextIndex]) >= 5
+        ) break;
+        routePoints.splice(stationIndex + 1, nextIndex - stationIndex);
+      }
+    }
+    if (routePoints.length < 2) throw new Error(`${line.id} is missing OSM route geometry.`);
+
+    const stopIndices: number[] = [];
+    let minimumIndex = 0;
+    for (let stationIndex = 0; stationIndex < line.stations.length; stationIndex += 1) {
+      const station = line.stations[stationIndex];
+      let nearestIndex = -1;
+      let nearestDistance = Infinity;
+      for (let index = minimumIndex; index < routePoints.length; index += 1) {
+        const distance = routePoints[index].distanceTo(stationPoints[stationIndex]);
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          nearestIndex = index;
+        }
+      }
+      if (nearestIndex < 0 || nearestDistance > 700) {
+        throw new Error(`${line.id}: OSM route does not reach station "${station.name}".`);
+      }
+      stopIndices.push(nearestIndex);
+      minimumIndex = nearestIndex;
+    }
+
+    const stationTangents = stopIndices.map((stationIndex) => {
+      let previousIndex = stationIndex;
+      let nextIndex = stationIndex;
+      let previousDistance = 0;
+      let nextDistance = 0;
+      while (previousIndex > 0 && previousDistance < 120) {
+        previousDistance += routePoints[previousIndex].distanceTo(routePoints[previousIndex - 1]);
+        previousIndex -= 1;
+      }
+      while (nextIndex < routePoints.length - 1 && nextDistance < 120) {
+        nextDistance += routePoints[nextIndex].distanceTo(routePoints[nextIndex + 1]);
+        nextIndex += 1;
+      }
+      const incoming = routePoints[stationIndex].clone().sub(routePoints[previousIndex]);
+      const outgoing = routePoints[nextIndex].clone().sub(routePoints[stationIndex]);
+      const tangent = incoming.normalize().add(outgoing.normalize());
+      if (tangent.lengthSq() < 0.01) {
+        tangent.copy(outgoing.lengthSq() > 0.01 ? outgoing : incoming);
+      }
+      return tangent.normalize();
+    });
+    const stationTangentLengthM = 180;
+    const indexAtPathDistance = (
+      startIndex: number,
+      endIndex: number,
+      direction: 1 | -1,
+      distanceM: number
+    ) => {
+      let index = startIndex;
+      let accumulated = 0;
+      while (index !== endIndex && accumulated < distanceM) {
+        const nextIndex = index + direction;
+        accumulated += routePoints[index].distanceTo(routePoints[nextIndex]);
+        index = nextIndex;
+      }
+      return index;
+    };
+
+    this.segments = [];
+    const firstStation = line.stations[0];
+    const firstStart = routePoints[stopIndices[0]];
+    const firstDirection = stationTangents[0];
+    const extendedStart = firstStart.clone().addScaledVector(
+      firstDirection,
+      -simulationLengthM * firstStation.t
+    );
+    this.segments.push({
+      startT: 0,
+      endT: firstStation.t,
+      curve: new RoundedPolylineCurve([extendedStart, firstStart]),
+      startGeographicM: 0,
+      lengthM: 0,
+    });
+
+    for (let stationIndex = 1; stationIndex < line.stations.length; stationIndex += 1) {
+      const startIndex = stopIndices[stationIndex - 1];
+      const endIndex = stopIndices[stationIndex];
+      if (endIndex <= startIndex) {
+        throw new Error(`${line.id}: station route order is not increasing.`);
+      }
+      const startInnerIndex = indexAtPathDistance(
+        startIndex,
+        endIndex,
+        1,
+        stationTangentLengthM
+      );
+      const endInnerIndex = indexAtPathDistance(
+        endIndex,
+        startIndex,
+        -1,
+        stationTangentLengthM
+      );
+      const stationSegmentPoints = [
+        routePoints[startIndex],
+        routePoints[startIndex].clone().addScaledVector(
+          stationTangents[stationIndex - 1],
+          stationTangentLengthM
+        ),
+        ...routePoints.slice(startInnerIndex, endInnerIndex + 1),
+        routePoints[endIndex].clone().addScaledVector(
+          stationTangents[stationIndex],
+          -stationTangentLengthM
+        ),
+        routePoints[endIndex],
+      ];
+      this.segments.push({
+        startT: line.stations[stationIndex - 1].t,
+        endT: line.stations[stationIndex].t,
+        curve: new RoundedPolylineCurve(
+          roundPolyline(
+            stationSegmentPoints
+              .map((point) => new THREE.Vector2(point.x, point.z)),
+            80,
+            4,
+            2,
+            2
+          ).map((point) => new THREE.Vector3(point.x, 9.5, point.y))
+        ),
+        startGeographicM: 0,
+        lengthM: 0,
+      });
+    }
+
+    const lastStation = line.stations.at(-1)!;
+    const lastEnd = routePoints[stopIndices.at(-1)!];
+    const lastDirection = stationTangents.at(-1)!;
+    const extendedEnd = lastEnd.clone().addScaledVector(
+      lastDirection,
+      simulationLengthM * (1 - lastStation.t)
+    );
+    this.segments.push({
+      startT: lastStation.t,
+      endT: 1,
+      curve: new RoundedPolylineCurve([lastEnd, extendedEnd]),
+      startGeographicM: 0,
+      lengthM: 0,
+    });
+    let geographicLengthM = 0;
+    for (const segment of this.segments) {
+      segment.startGeographicM = geographicLengthM;
+      segment.lengthM = segment.curve.getLength();
+      geographicLengthM += segment.lengthM;
+    }
+    this.geographicLengthM = geographicLengthM;
+  }
+
+  public override getPoint(t: number, target = new THREE.Vector3()): THREE.Vector3 {
+    return this.getPointAt(t, target);
+  }
+
+  public override getPointAt(u: number, target = new THREE.Vector3()): THREE.Vector3 {
+    const progress = THREE.MathUtils.clamp(u, 0, 1);
+    const segment = this.segments.find((item) => progress <= item.endT) ??
+      this.segments[this.segments.length - 1];
+    const span = segment.endT - segment.startT;
+    const segmentProgress = span
+      ? THREE.MathUtils.clamp((progress - segment.startT) / span, 0, 1)
+      : 0;
+    return segment.curve.getPointAt(segmentProgress, target);
+  }
+
+  public override getTangentAt(u: number, target = new THREE.Vector3()): THREE.Vector3 {
+    const delta = 0.0001;
+    this.getPointAt(Math.max(0, u - delta), this.firstPoint);
+    this.getPointAt(Math.min(1, u + delta), this.secondPoint);
+    return target.subVectors(this.secondPoint, this.firstPoint).normalize();
+  }
+
+  public override getLength(): number {
+    return this.simulationLengthM;
+  }
+
+  public getRoutePoints(maxSpacingM = 20): THREE.Vector2[] {
+    const points: THREE.Vector2[] = [];
+    for (const segment of this.segments) {
+      const steps = Math.max(1, Math.ceil(segment.lengthM / maxSpacingM));
+      for (let index = 0; index <= steps; index += 1) {
+        if (points.length && index === 0) continue;
+        const point = segment.curve.getPointAt(index / steps, this.firstPoint);
+        points.push(new THREE.Vector2(point.x, point.z));
+      }
+    }
+    return points;
+  }
+
+  public getPointAtWorldOffset(
+    simulationDistanceM: number,
+    worldOffsetM: number,
+    target = new THREE.Vector3()
+  ): THREE.Vector3 {
+    const progress = THREE.MathUtils.clamp(
+      simulationDistanceM / this.simulationLengthM,
+      0,
+      1
+    );
+    const segment = this.segments.find((item) => progress <= item.endT) ??
+      this.segments[this.segments.length - 1];
+    const span = segment.endT - segment.startT;
+    const segmentProgress = span
+      ? THREE.MathUtils.clamp((progress - segment.startT) / span, 0, 1)
+      : 0;
+    const worldDistanceM =
+      segment.startGeographicM + segmentProgress * segment.lengthM + worldOffsetM;
+    return this.getPointAtGeographicDistance(worldDistanceM, target);
+  }
+
+  public getTangentAtWorldOffset(
+    simulationDistanceM: number,
+    worldOffsetM: number,
+    target = new THREE.Vector3()
+  ): THREE.Vector3 {
+    const before = this.getPointAtWorldOffset(
+      simulationDistanceM,
+      worldOffsetM - 0.5,
+      this.firstPoint
+    );
+    const after = this.getPointAtWorldOffset(
+      simulationDistanceM,
+      worldOffsetM + 0.5,
+      this.secondPoint
+    );
+    return target.subVectors(after, before).normalize();
+  }
+
+  private getPointAtGeographicDistance(
+    distanceM: number,
+    target: THREE.Vector3
+  ): THREE.Vector3 {
+    const clampedDistance = THREE.MathUtils.clamp(distanceM, 0, this.geographicLengthM);
+    const segment = this.segments.find(
+      (item) => clampedDistance <= item.startGeographicM + item.lengthM
+    ) ?? this.segments[this.segments.length - 1];
+    const progress = segment.lengthM
+      ? (clampedDistance - segment.startGeographicM) / segment.lengthM
+      : 0;
+    return segment.curve.getPointAt(progress, target);
+  }
 }
 
 /**
@@ -283,9 +660,10 @@ export function buildChattogramWorld(
   const root = new THREE.Group();
   const disposables: { dispose: () => void }[] = [];
 
-  const points = line.waypoints.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
-  const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.4);
-  const totalLengthM = curve.getLength();
+  const legacyPoints = line.waypoints.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
+  const legacyCurve = new THREE.CatmullRomCurve3(legacyPoints, false, 'catmullrom', 0.4);
+  const totalLengthM = legacyCurve.getLength();
+  const curve = new StationAlignedRouteCurve(line, totalLengthM);
 
   const concreteTex = createConcreteTexture(maxAnisotropy);
   const roadTex = createRoadAsphaltTexture(maxAnisotropy);
@@ -326,14 +704,21 @@ export function buildChattogramWorld(
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
+    side: THREE.DoubleSide,
   });
-  const groundMat = new THREE.MeshLambertMaterial({
+  const groundMat = new THREE.MeshStandardMaterial({
     map: grassTex,
-    color: 0xd6e2cd,
+    color: 0xe4e2d4,
+    roughness: 0.98,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
   });
-  const hillMat = new THREE.MeshLambertMaterial({
+  const hillMat = new THREE.MeshStandardMaterial({
     map: hillGrassTex,
-    color: 0xbcd1ae,
+    color: 0xd5d7c2,
+    roughness: 0.98,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
   });
   const sidewalkMat = new THREE.MeshStandardMaterial({
     color: 0xc2bdb2,
@@ -356,6 +741,7 @@ export function buildChattogramWorld(
     roughness: 0.74,
     metalness: 0.1,
     envMapIntensity: 0.7,
+    side: THREE.DoubleSide,
   });
   const steelMat = new THREE.MeshStandardMaterial({
     color: 0x73818a,
@@ -425,31 +811,27 @@ export function buildChattogramWorld(
     bulbMat
   );
 
-  // 1. Solid City Ground Plane (strictly y = 0, ending cleanly at carved Karnaphuli embankment x = 118)
-  const RIVER_BANK_X = 118;
-  const groundWidth = 2718; // spans x in [-2600, +118]
-  const groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(groundWidth, 5200), groundMat);
+  // 1. Base terrain spans the complete OSM route corridor; mapped water sits above it.
+  const cityLonScale = 111_320 * Math.cos((22.35 * Math.PI) / 180);
+  const cityPoints = line.mapRoute.map(([longitude, latitude]) => ({
+    x: (longitude - 91.8) * cityLonScale,
+    z: -(latitude - 22.35) * 111_320,
+  }));
+  const minCityX = Math.min(...cityPoints.map(({ x }) => x));
+  const maxCityX = Math.max(...cityPoints.map(({ x }) => x));
+  const minCityZ = Math.min(...cityPoints.map(({ z }) => z));
+  const maxCityZ = Math.max(...cityPoints.map(({ z }) => z));
+  const groundWidth = maxCityX - minCityX + 900;
+  const groundDepth = maxCityZ - minCityZ + 900;
+  const groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(groundWidth, groundDepth), groundMat);
+  disposables.push(groundPlane.geometry);
   groundPlane.rotation.x = -Math.PI / 2;
-  groundPlane.position.set(RIVER_BANK_X - groundWidth * 0.5, 0, 0);
+  groundPlane.position.set((minCityX + maxCityX) * 0.5, -1, (minCityZ + maxCityZ) * 0.5);
   groundPlane.receiveShadow = true;
   root.add(groundPlane);
 
-  // Far eastern shoreline bank beyond the river channel (x >= 758) so the horizon stays grounded
-  const farBankPlane = new THREE.Mesh(new THREE.PlaneGeometry(1800, 5200), groundMat);
-  farBankPlane.rotation.x = -Math.PI / 2;
-  farBankPlane.position.set(1658, 0, 0);
-  root.add(farBankPlane);
-
-  // Concrete riverfront embankment retaining wall along x = 118
-  const embankmentWall = new THREE.Mesh(
-    new THREE.BoxGeometry(2.6, 1.5, 2800),
-    concreteMat
-  );
-  embankmentWall.position.set(RIVER_BANK_X - 0.8, -0.32, -620);
-  root.add(embankmentWall);
-
   // 2. TWO-WAY DUAL PARALLEL Elevated Straddle-Beam Viaducts & Boulevard Below
-  const segCount = 190;
+  const segCount = Math.max(190, Math.ceil(curve.geographicLengthM / 5));
   const _p = new THREE.Vector3();
   const _t = new THREE.Vector3();
   const _right = new THREE.Vector3();
@@ -458,12 +840,10 @@ export function buildChattogramWorld(
   const beamHalfW = 0.52;
   const beamTop = 0.0;
   const beamBot = -1.65;
-  const roadHalfW = 16.5;
   const walkwayWidth = 1.05;
   const walkwayOffset = TRACK_OFFSET + beamHalfW + walkwayWidth * 0.5 + 0.06;
 
   const beamRepeatLen = Math.max(60, Math.round(totalLengthM / 8));
-  const roadRepeatLen = Math.max(60, Math.round(totalLengthM / 18));
 
   const buildParallelBeamGeometry = (offsetRight: number): THREE.BufferGeometry => {
     const pos: number[] = [];
@@ -562,36 +942,6 @@ export function buildChattogramWorld(
   root.add(railStripMesh);
   disposables.push(railStripGeo, railStripMat);
 
-  // Road ribbon directly below the dual elevated tracks at y = 0.08
-  const roadPositions: number[] = [];
-  const roadUvs: number[] = [];
-  const roadIndices: number[] = [];
-  for (let i = 0; i <= segCount; i++) {
-    const u = i / segCount;
-    curve.getPointAt(u, _p);
-    curve.getTangentAt(u, _t).normalize();
-    _right.crossVectors(_t, _up).normalize();
-    const rlx = _p.x - _right.x * roadHalfW;
-    const rlz = _p.z - _right.z * roadHalfW;
-    const rrx = _p.x + _right.x * roadHalfW;
-    const rrz = _p.z + _right.z * roadHalfW;
-    roadPositions.push(rlx, 0.08, rlz, rrx, 0.08, rrz);
-    roadUvs.push(0, u * roadRepeatLen, 1, u * roadRepeatLen);
-    if (i < segCount) {
-      const r = i * 2;
-      roadIndices.push(r, r + 1, r + 3, r, r + 3, r + 2);
-    }
-  }
-  const roadGeo = new THREE.BufferGeometry();
-  roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPositions, 3));
-  roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUvs, 2));
-  roadGeo.setIndex(roadIndices);
-  roadGeo.computeVertexNormals();
-  const roadMesh = new THREE.Mesh(roadGeo, roadMat);
-  roadMesh.receiveShadow = true;
-  root.add(roadMesh);
-  disposables.push(roadGeo);
-
   // Heavy Shared Concrete T-Pillars supporting BOTH parallel beams + median streetlamps
   const pierStemGeo = new THREE.BoxGeometry(2.15, 1, 1.85);
   const pierCapGeo = new THREE.BoxGeometry(7.2, 1.15, 2.05);
@@ -608,7 +958,7 @@ export function buildChattogramWorld(
     walkwayBracketGeo
   );
 
-  const pierCount = Math.max(96, Math.round(totalLengthM / 20));
+  const pierCount = Math.max(96, Math.round(curve.geographicLengthM / 25));
   const dummy = new THREE.Object3D();
   const pierInst = new THREE.InstancedMesh(pierStemGeo, concreteMat, pierCount);
   const capInst = new THREE.InstancedMesh(pierCapGeo, beamSideMat, pierCount);
@@ -1857,346 +2207,92 @@ export function buildChattogramWorld(
   const binBodyInst = makeManagedInst(binBodyGeo, stainlessMat, stBinBodyMatrices);
   const binLidInst = makeManagedInst(binLidGeo, binSlotMat, stBinLidMatrices);
 
-  // 4. Rolling Green Chattogram Hills & Spatial Exclusion Data (built BEFORE buildings!)
-  const hillGeo = new THREE.SphereGeometry(1, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
-  const hillsData: [number, number, number, number, number][] = [
-    [-185, 920, 125, 52, 180],
-    [-195, 520, 140, 58, 210],
-    [-205, 80, 160, 68, 240],
-    [-215, -420, 175, 76, 250],
-    [-185, -960, 155, 62, 220],
-    [18, -1580, 260, 82, 140],
-  ];
-  for (const [hx, hz, sx, sy, sz] of hillsData) {
-    const hill = new THREE.Mesh(hillGeo, hillMat);
-    hill.position.set(hx, -4, hz);
-    hill.scale.set(sx, sy, sz);
-    root.add(hill);
-  }
-  disposables.push(hillGeo);
-
-  const getHillElevation = (x: number, z: number): number => {
-    let maxY = 0;
-    for (const [hx, hz, sx, sy, sz] of hillsData) {
-      const nx = (x - hx) / sx;
-      const nz = (z - hz) / sz;
-      const r2 = nx * nx + nz * nz;
-      if (r2 < 1.0) {
-        const y = -4 + sy * Math.sqrt(1 - r2);
-        if (y > maxY) maxY = y;
-      }
-    }
-    return maxY;
-  };
-
-  const isInsideHillExclusion = (x: number, z: number, pad: number): boolean => {
-    for (const [hx, hz, sx, sy, sz] of hillsData) {
-      void sy;
-      const nx = (x - hx) / (sx + pad);
-      const nz = (z - hz) / (sz + pad);
-      if (nx * nx + nz * nz <= 1.0) return true;
-    }
-    return false;
-  };
-
-  // Precompute station exclusion world positions so buildings never overlap platforms/stairs/lifts
-  const stationCenters = line.stations.map((sDef) => curve.getPointAt(sDef.t));
-
-  // Telecom tower landmark atop Batali/Tiger Pass hill
-  const towerGroup = new THREE.Group();
-  const towerMast = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.45, 2.6, 48, 4),
-    new THREE.MeshStandardMaterial({ color: 0xc84337, roughness: 0.6 })
-  );
-  towerMast.position.y = 24;
-  towerGroup.add(towerMast);
-  const towerElev = getHillElevation(-205, 80);
-  towerGroup.position.set(-205, Math.max(46, towerElev - 4), 80);
-  root.add(towerGroup);
-
-  // 5. Instanced Chattogram Pastel Apartment Blocks (strictly flat urban ground ONLY!)
-  const bldgGeo = new THREE.BoxGeometry(1, 1, 1);
-  bldgGeo.translate(0, 0.5, 0);
-  const bldgCount = 180;
-  const bldgInst = new THREE.InstancedMesh(bldgGeo, buildingLitMat, bldgCount);
-  const rooftopGeo = new THREE.BoxGeometry(0.45, 0.14, 0.45);
-  const roofInst = new THREE.InstancedMesh(rooftopGeo, beamSideMat, bldgCount);
-  const palette = [
-    new THREE.Color('#f2e9da'),
-    new THREE.Color('#e3d4c3'),
-    new THREE.Color('#cde0d5'),
-    new THREE.Color('#e8cfc0'),
-    new THREE.Color('#d3dfe8'),
-    new THREE.Color('#f0eadf'),
-  ];
-  let placed = 0;
-  let attempts = 0;
-  while (placed < bldgCount && attempts < 2400) {
-    attempts++;
-    const u = Math.random();
-    curve.getPointAt(u, _p);
-    curve.getTangentAt(u, _t).normalize();
-    _right.crossVectors(_t, _up).normalize();
-    const side = placed % 2 === 0 ? 1 : -1;
-
-    const lateralDist = 30 + Math.random() * 56;
-    const bx = _p.x + _right.x * lateralDist * side;
-    const bz = _p.z + _right.z * lateralDist * side;
-
-    const w = 10 + Math.random() * 14;
-    const d = 10 + Math.random() * 15;
-    const footPad = Math.max(w, d) * 0.75 + 16;
-
-    // Strict exclusions: NEVER on hills, elevated terrain (> 0.5m), river channel, or wider dual-platform stations!
-    if (isInsideHillExclusion(bx, bz, footPad)) continue;
-    if (getHillElevation(bx, bz) > 0.5) continue;
-    if (bx + w * 0.5 > RIVER_BANK_X - 10) continue;
-
-    let nearStation = false;
-    for (const sc of stationCenters) {
-      if (Math.hypot(bx - sc.x, bz - sc.z) < 54) {
-        nearStation = true;
-        break;
-      }
-    }
-    if (nearStation) continue;
-
-    const h = 11 + Math.random() * 28;
-    const yaw = Math.atan2(_t.x, _t.z) + (Math.random() - 0.5) * 0.15;
-
-    dummy.position.set(bx, 0, bz);
-    dummy.rotation.set(0, yaw, 0);
-    dummy.scale.set(w, h, d);
-    dummy.updateMatrix();
-    bldgInst.setMatrixAt(placed, dummy.matrix);
-    bldgInst.setColorAt(placed, palette[placed % palette.length]);
-
-    dummy.position.set(bx, h + 1.2, bz);
-    dummy.scale.set(w * 0.55, 2.4, d * 0.55);
-    dummy.updateMatrix();
-    roofInst.setMatrixAt(placed, dummy.matrix);
-
-    placed++;
-  }
-  bldgInst.count = placed;
-  roofInst.count = placed;
-  bldgInst.receiveShadow = false;
-  bldgInst.castShadow = false;
-  if (bldgInst.instanceColor) bldgInst.instanceColor.needsUpdate = true;
-  bldgInst.computeBoundingSphere();
-  roofInst.computeBoundingSphere();
-  root.add(bldgInst, roofInst);
-  disposables.push(bldgGeo, rooftopGeo);
-
-  // 6. Lush Multi-Cluster Tropical Rain Trees (urban boulevards + lush green hill slopes!)
-  const trunkGeo = new THREE.CylinderGeometry(0.24, 0.42, 6.2, 6);
-  trunkGeo.translate(0, 3.1, 0);
-  const foliageGeo = new THREE.DodecahedronGeometry(3.2, 0);
-  const trunkMat = new THREE.MeshLambertMaterial({ color: 0x543f2f });
-  const leafMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-  disposables.push(trunkGeo, foliageGeo, trunkMat, leafMat);
-
-  const treeCount = 300;
-  const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
-  const crownInst = new THREE.InstancedMesh(foliageGeo, leafMat, treeCount * 3);
-  const leafTints = [
-    new THREE.Color('#2f6e2d'),
-    new THREE.Color('#3f8236'),
-    new THREE.Color('#265928'),
-    new THREE.Color('#4f943a'),
-  ];
-
-  let cIdx = 0;
-  let tIdx = 0;
-  for (let i = 0; i < treeCount; i++) {
-    let tx = 0;
-    let tz = 0;
-    let baseY = 0;
-    if (i < 220) {
-      const u = Math.random();
-      curve.getPointAt(u, _p);
-      curve.getTangentAt(u, _t).normalize();
-      _right.crossVectors(_t, _up).normalize();
-      const side = i % 2 === 0 ? 1 : -1;
-      const dist = 17.5 + Math.random() * 58;
-      tx = _p.x + _right.x * dist * side;
-      tz = _p.z + _right.z * dist * side;
-      if (tx > RIVER_BANK_X - 6) tx = RIVER_BANK_X - 8 - Math.random() * 14;
-      baseY = getHillElevation(tx, tz);
-    } else {
-      // Dedicated hillside greenery atop the Chattogram green hills
-      const hill = hillsData[i % hillsData.length];
-      const angle = Math.random() * Math.PI * 2;
-      const rad = 0.15 + Math.random() * 0.65;
-      tx = hill[0] + Math.cos(angle) * hill[2] * rad;
-      tz = hill[1] + Math.sin(angle) * hill[4] * rad;
-      baseY = Math.max(0, getHillElevation(tx, tz) - 0.5);
-    }
-    const s = 0.78 + Math.random() * 0.68;
-
-    dummy.position.set(tx, baseY, tz);
-    dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
-    dummy.scale.set(s, s, s);
-    dummy.updateMatrix();
-    trunkInst.setMatrixAt(tIdx, dummy.matrix);
-
-    // 3 overlapping organic foliage lobes per rain tree
-    const lobes: [number, number, number, number][] = [
-      [0, baseY + 6.8 * s, 0, 1.35],
-      [-2.1 * s, baseY + 5.7 * s, 1.2 * s, 0.95],
-      [2.0 * s, baseY + 5.9 * s, -1.1 * s, 1.0],
-    ];
-    for (let l = 0; l < lobes.length; l++) {
-      const [ox, oy, oz, ls] = lobes[l];
-      dummy.position.set(tx + ox, oy, tz + oz);
-      dummy.scale.set(s * ls * 1.2, s * ls * 0.68, s * ls * 1.15);
-      dummy.updateMatrix();
-      crownInst.setMatrixAt(cIdx, dummy.matrix);
-      crownInst.setColorAt(cIdx, leafTints[(i + l) % leafTints.length]);
-      cIdx++;
-    }
-    tIdx++;
-  }
-  trunkInst.count = tIdx;
-  crownInst.count = cIdx;
-  if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
-  trunkInst.computeBoundingSphere();
-  crownInst.computeBoundingSphere();
-  root.add(trunkInst, crownInst);
-
-  // 7. Shimmering Karnaphuli River STRICTLY in dedicated carved side channel (x >= 118, y = -0.35!)
-  const waterMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(640, 3200),
-    new THREE.MeshStandardMaterial({
-      map: waterTex,
-      color: 0xffffff,
-      roughness: 0.2,
-      metalness: 0.22,
-    })
-  );
-  waterMesh.rotation.x = -Math.PI / 2;
-  waterMesh.position.set(RIVER_BANK_X + 320, -0.35, -620); // spans x in [118, 758], NEVER under the track!
-  root.add(waterMesh);
-
-  // Cargo ships & river boats cruising cleanly inside the Karnaphuli River channel (1 merged mesh per boat!)
   const boats: RiverBoat[] = [];
-  const boatMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 });
-  const boatHullGeo = new THREE.BoxGeometry(8, 3.2, 28);
-  const boatBridgeGeo = new THREE.BoxGeometry(6.2, 4.5, 6.5);
-  const boatContGeo = new THREE.BoxGeometry(5.6, 2.8, 12);
-  const boatMeshGeoEven = mergeColoredParts([
-    { geo: boatHullGeo, color: 0xa3322f, matrix: new THREE.Matrix4().makeTranslation(0, 1.6, 0) },
-    { geo: boatBridgeGeo, color: 0xf4f7f8, matrix: new THREE.Matrix4().makeTranslation(0, 5.2, -7) },
-    { geo: boatContGeo, color: 0x0e7c7b, matrix: new THREE.Matrix4().makeTranslation(0, 4.1, 4) },
-  ]);
-  const boatMeshGeoOdd = mergeColoredParts([
-    { geo: boatHullGeo, color: 0x1d4e68, matrix: new THREE.Matrix4().makeTranslation(0, 1.6, 0) },
-    { geo: boatBridgeGeo, color: 0xf4f7f8, matrix: new THREE.Matrix4().makeTranslation(0, 5.2, -7) },
-    { geo: boatContGeo, color: 0x0e7c7b, matrix: new THREE.Matrix4().makeTranslation(0, 4.1, 4) },
-  ]);
-  boatHullGeo.dispose();
-  boatBridgeGeo.dispose();
-  boatContGeo.dispose();
-  disposables.push(boatMat, boatMeshGeoEven, boatMeshGeoOdd);
-
-  for (let i = 0; i < 4; i++) {
-    const bGroup = new THREE.Group();
-    bGroup.add(new THREE.Mesh(i % 2 === 0 ? boatMeshGeoEven : boatMeshGeoOdd, boatMat));
-    const baseZ = -480 - i * 240;
-    bGroup.position.set(185 + i * 52, -0.3, baseZ);
-    root.add(bGroup);
-    boats.push({ group: bGroup, baseZ, speed: 4.5 + i * 1.4, range: 260 });
-  }
-
-  // 8. Shah Amanat Airport Control Tower Landmark near end of Line 1 (merged into 1 mesh!)
-  if (line.id === 'line1') {
-    const endPt = curve.getPointAt(0.95);
-    const aptGroup = new THREE.Group();
-    const aptBaseGeo = new THREE.BoxGeometry(36, 9, 64);
-    const atcShaftGeo = new THREE.CylinderGeometry(2.8, 4.2, 34, 8);
-    const atcCabGeo = new THREE.CylinderGeometry(6.2, 4.2, 5.5, 8);
-    const aptMergedGeo = mergeColoredParts([
-      { geo: aptBaseGeo, color: 0xe6ecef, matrix: new THREE.Matrix4().makeTranslation(0, 4.5, 0) },
-      { geo: atcShaftGeo, color: 0xf4f2ec, matrix: new THREE.Matrix4().makeTranslation(18, 17, -18) },
-      { geo: atcCabGeo, color: 0x0e7c7b, matrix: new THREE.Matrix4().makeTranslation(18, 36.5, -18) },
-    ]);
-    const aptMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 });
-    aptBaseGeo.dispose();
-    atcShaftGeo.dispose();
-    atcCabGeo.dispose();
-    disposables.push(aptMergedGeo, aptMat);
-    aptGroup.add(new THREE.Mesh(aptMergedGeo, aptMat));
-    aptGroup.position.set(endPt.x - 54, 0, endPt.z);
-    root.add(aptGroup);
-  }
-
-  // 9. Animated Street Traffic AI — ALL 58 CNGs, Buses & Cars batched into 10 InstancedMeshes (ZERO GC per frame!)
   const traffic: TrafficVehicle[] = [];
-  const cngGreenMat = new THREE.MeshLambertMaterial({ color: 0x1e8a4c });
-  const cngBlackMat = new THREE.MeshLambertMaterial({ color: 0x1c2124 });
-  const busBodyMat = new THREE.MeshLambertMaterial({ color: 0xf4f7f8 });
-  const busTrimMat = new THREE.MeshLambertMaterial({ color: 0x206fa0 });
-  const carBaseMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-  const carColors = [
-    new THREE.Color(0xd63b3b),
-    new THREE.Color(0xf2f4f6),
-    new THREE.Color(0x2c4b6e),
-    new THREE.Color(0xd8a12d),
-    new THREE.Color(0x3b444b),
+  buildingLitMat.vertexColors = true;
+  const waterMat = new THREE.MeshStandardMaterial({
+    map: waterTex,
+    color: 0xffffff,
+    roughness: 0.2,
+    metalness: 0.22,
+    side: THREE.DoubleSide,
+  });
+  disposables.push(waterMat);
+  const osmCityRoot = new THREE.Group();
+  root.add(osmCityRoot);
+  const osmCity = createOsmCityStreamer(line, totalLengthM, osmCityRoot, {
+    road: roadMat,
+    water: waterMat,
+    green: groundMat,
+    facade: buildingLitMat,
+    hill: hillMat,
+  }, curve.getRoutePoints());
+  const cngGreenMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const busMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const carMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const cngParts = [
+    { geo: new THREE.BoxGeometry(1.38, 0.68, 2.35), color: 0x1e8a4c, matrix: new THREE.Matrix4().makeTranslation(0, 0.58, 0) },
+    { geo: new THREE.BoxGeometry(1.32, 0.62, 1.85), color: 0x1c2124, matrix: new THREE.Matrix4().makeTranslation(0, 1.2, 0.14) },
+    { geo: new THREE.BoxGeometry(1.12, 0.46, 0.12), color: 0x4b7f96, matrix: new THREE.Matrix4().makeTranslation(0, 1.15, -0.82) },
   ];
-  const vehicleGlassMat = new THREE.MeshBasicMaterial({ color: 0x4b7f96 });
-  disposables.push(cngGreenMat, cngBlackMat, busBodyMat, busTrimMat, carBaseMat, vehicleGlassMat);
-
-  interface InstTrafficAgent {
-    kind: 'cng' | 'bus' | 'car';
+  const busParts = [
+    { geo: new THREE.BoxGeometry(2.45, 2.55, 8.2), color: 0xf4f7f8, matrix: new THREE.Matrix4().makeTranslation(0, 1.65, 0) },
+    { geo: new THREE.BoxGeometry(2.5, 0.62, 8.22), color: 0x206fa0, matrix: new THREE.Matrix4().makeTranslation(0, 1.15, 0) },
+    { geo: new THREE.BoxGeometry(2.49, 0.85, 7.2), color: 0x4b7f96, matrix: new THREE.Matrix4().makeTranslation(0, 2.15, 0) },
+  ];
+  const carParts = [
+    { geo: new THREE.BoxGeometry(1.82, 0.66, 4.1), color: 0xffffff, matrix: new THREE.Matrix4().makeTranslation(0, 0.62, 0) },
+    { geo: new THREE.BoxGeometry(1.56, 0.56, 2.2), color: 0xffffff, matrix: new THREE.Matrix4().makeTranslation(0, 1.2, 0.2) },
+    { geo: new THREE.BoxGeometry(1.6, 0.42, 1.8), color: 0x4b7f96, matrix: new THREE.Matrix4().makeTranslation(0, 1.2, 0.2) },
+  ];
+  const cngGeo = mergeColoredParts(cngParts);
+  const busGeo = mergeColoredParts(busParts);
+  const carGeo = mergeColoredParts(carParts);
+  for (const part of [...cngParts, ...busParts, ...carParts]) part.geo.dispose();
+  const trafficInst = {
+    cng: new THREE.InstancedMesh(cngGeo, cngGreenMat, 20),
+    bus: new THREE.InstancedMesh(busGeo, busMat, 10),
+    car: new THREE.InstancedMesh(carGeo, carMat, 28),
+  };
+  for (const inst of Object.values(trafficInst)) {
+    inst.frustumCulled = false;
+    root.add(inst);
+  }
+  const trafficAgents: {
+    kind: keyof typeof trafficInst;
     slot: number;
     t: number;
     speedT: number;
     laneOffsetX: number;
     direction: 1 | -1;
+  }[] = [];
+  const trafficSlots = { cng: 0, bus: 0, car: 0 };
+  for (let index = 0; index < 58; index += 1) {
+    const kind = index % 3 === 0 ? 'cng' : index % 6 === 1 ? 'bus' : 'car';
+    const direction: 1 | -1 = index % 2 === 0 ? 1 : -1;
+    const lane = index % 4 < 2 ? 0 : 1;
+    const slot = trafficSlots[kind]++;
+    const seed = index * 37 + 11;
+    trafficAgents.push({
+      kind,
+      slot,
+      t: ((seed * 83) % 997) / 997,
+      speedT: (0.0018 + ((seed * 13) % 11) / 10_000) * direction,
+      laneOffsetX: direction * (3.5 + lane * 1.8),
+      direction,
+    });
+    if (kind === 'car') {
+      const colors = [0xd63b3b, 0xf2f4f6, 0x2c4b6e, 0xd8a12d, 0x3b444b];
+      trafficInst.car.setColorAt(slot, new THREE.Color(colors[index % colors.length]));
+    }
   }
-  const trafficAgents: InstTrafficAgent[] = [];
-  let cngTotal = 0;
-  let busTotal = 0;
-  let carTotal = 0;
-  for (let i = 0; i < 58; i++) {
-    const kind = i % 3 === 0 ? 'cng' : i % 6 === 1 ? 'bus' : 'car';
-    const slot = kind === 'cng' ? cngTotal++ : kind === 'bus' ? busTotal++ : carTotal++;
-    const direction: 1 | -1 = i % 2 === 0 ? 1 : -1;
-    const laneIdx = i % 2 === 0 ? 0 : 1;
-    const laneOffsetX = direction * (6.2 + (laneIdx === 0 ? 0.6 : 4.6) + Math.random() * 1.1);
-    const speedT = (0.008 + Math.random() * 0.008) * direction;
-    trafficAgents.push({ kind, slot, t: Math.random(), speedT, laneOffsetX, direction });
+  for (const inst of Object.values(trafficInst)) {
+    inst.count = inst === trafficInst.cng ? trafficSlots.cng
+      : inst === trafficInst.bus ? trafficSlots.bus : trafficSlots.car;
+    inst.computeBoundingSphere();
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
   }
-
-  const makeTrafficPart = (w: number, h: number, d: number, oy: number, oz: number, mat: THREE.Material, count: number) => {
-    const geo = new THREE.BoxGeometry(w, h, d);
-    geo.translate(0, oy, oz);
-    disposables.push(geo);
-    const inst = new THREE.InstancedMesh(geo, mat, Math.max(1, count));
-    inst.frustumCulled = false;
-    root.add(inst);
-    return inst;
-  };
-  const cngLowerInst = makeTrafficPart(1.38, 0.68, 2.35, 0.58, 0, cngGreenMat, cngTotal);
-  const cngCanopyInst = makeTrafficPart(1.32, 0.62, 1.85, 1.2, 0.14, cngBlackMat, cngTotal);
-  const cngGlassInst = makeTrafficPart(1.12, 0.46, 0.12, 1.15, -0.82, vehicleGlassMat, cngTotal);
-  const cngRoofInst = makeTrafficPart(1.34, 0.12, 1.88, 1.54, 0.14, cngGreenMat, cngTotal);
-
-  const busBodyInst = makeTrafficPart(2.45, 2.55, 8.2, 1.65, 0, busBodyMat, busTotal);
-  const busStripeInst = makeTrafficPart(2.5, 0.62, 8.22, 1.15, 0, busTrimMat, busTotal);
-  const busWinInst = makeTrafficPart(2.49, 0.85, 7.2, 2.15, 0, vehicleGlassMat, busTotal);
-
-  const carBaseInst = makeTrafficPart(1.82, 0.66, 4.1, 0.62, 0, carBaseMat, carTotal);
-  const carCabinInst = makeTrafficPart(1.56, 0.56, 2.2, 1.2, 0.2, carBaseMat, carTotal);
-  const carGlassInst = makeTrafficPart(1.6, 0.42, 1.8, 1.2, 0.2, vehicleGlassMat, carTotal);
-  for (let ci = 0; ci < carTotal; ci++) {
-    const col = carColors[ci % carColors.length];
-    carBaseInst.setColorAt(ci, col);
-    carCabinInst.setColorAt(ci, col);
-  }
-  if (carBaseInst.instanceColor) carBaseInst.instanceColor.needsUpdate = true;
-  if (carCabinInst.instanceColor) carCabinInst.instanceColor.needsUpdate = true;
+  disposables.push(cngGeo, busGeo, carGeo, cngGreenMat, busMat, carMat);
 
   // 10. Stylized Afternoon Clouds — ALL 48 puffs in 1 single InstancedMesh!
   const cloudsGroup = new THREE.Group();
@@ -2208,6 +2304,8 @@ export function buildChattogramWorld(
   const cloudGeo = new THREE.SphereGeometry(22, 8, 6);
   disposables.push(cloudMat, cloudGeo);
   const cloudInst = new THREE.InstancedMesh(cloudGeo, cloudMat, 16 * 3);
+  let configuredCloudCount = 48;
+  let cloudyWeather = false;
   let clIdx = 0;
   for (let i = 0; i < 16; i++) {
     const cx = (Math.random() - 0.5) * 1400;
@@ -2285,11 +2383,33 @@ export function buildChattogramWorld(
     bulbMat.color.setHex(isNight ? 0xffe9a8 : 0xeef2f3);
   };
 
+  let lowGraphics = false;
+  let wetWeather = false;
+  const setWetness = (isWet: boolean) => {
+    wetWeather = isWet;
+    roadMat.roughness = isWet ? (lowGraphics ? 0.72 : 0.38) : 0.9;
+    roadMat.metalness = isWet ? (lowGraphics ? 0.08 : 0.12) : 0.06;
+    roadMat.envMapIntensity = isWet ? (lowGraphics ? 0.55 : 1.05) : 0.45;
+  };
+
+  const setCloudiness = (cloudy: boolean) => {
+    cloudyWeather = cloudy;
+    cloudMat.opacity = cloudy ? 0.62 : 0.82;
+    cloudInst.count = Math.max(
+      3,
+      Math.min(48, Math.round(configuredCloudCount * (cloudy ? 1 : 0.72)))
+    );
+  };
+
   let maxNpcDistSq = 190 * 190;
   let maxPsdDistSq = 210 * 210;
   let maxNpcsPerStation = 6;
   const setGraphicsConfig = (cfg: WorldGraphicsConfig) => {
-    cloudInst.count = Math.max(3, Math.min(48, cfg.cloudCount));
+    configuredCloudCount = Math.max(3, Math.min(48, cfg.cloudCount));
+    cloudInst.count = Math.max(
+      3,
+      Math.min(48, Math.round(configuredCloudCount * (cloudyWeather ? 1 : 0.72)))
+    );
     const waiterCount = Math.max(0, Math.min(totalWaiters, Math.round(totalWaiters * cfg.commuterScale)));
     waitShirtInst.count = waiterCount;
     waitPantsInst.count = waiterCount;
@@ -2297,6 +2417,13 @@ export function buildChattogramWorld(
     waitHairShoeInst.count = waiterCount;
     // Simplify secondary station props on Low graphics
     const isLow = cfg.commuterScale <= 0.5;
+    lowGraphics = isLow;
+    setWetness(wetWeather);
+    rainGeo.setDrawRange(0, (isLow ? Math.floor(rainCount * 0.32) : rainCount) * 2);
+    osmCity.setLowQuality(isLow);
+    trafficInst.cng.count = isLow ? Math.floor(trafficSlots.cng * 0.5) : trafficSlots.cng;
+    trafficInst.bus.count = isLow ? Math.floor(trafficSlots.bus * 0.5) : trafficSlots.bus;
+    trafficInst.car.count = isLow ? Math.floor(trafficSlots.car * 0.5) : trafficSlots.car;
     louverInst.visible = !isLow;
     binBodyInst.visible = !isLow;
     binLidInst.visible = !isLow;
@@ -2312,63 +2439,38 @@ export function buildChattogramWorld(
     elapsed: number,
     isRaining: boolean,
     rainCenter: THREE.Vector3,
-    cameraPos?: THREE.Vector3
+    cameraPos?: THREE.Vector3,
+    trackDistanceM = 0
   ) => {
+    osmCity.requestAt(trackDistanceM);
+    osmCity.update(dt);
     // Scroll water ripples smoothly
     waterTex.offset.y = (elapsed * 0.025) % 1;
 
     // Gentle cloud drift
     cloudsGroup.position.x = Math.sin(elapsed * 0.015) * 35;
 
-    // Zero-allocation instanced Traffic AI along spline carriageways
-    for (let i = 0; i < trafficAgents.length; i++) {
-      const v = trafficAgents[i];
-      v.t += v.speedT * dt;
-      if (v.t > 1) v.t -= 1;
-      if (v.t < 0) v.t += 1;
-      curve.getPointAt(v.t, _p);
-      curve.getTangentAt(v.t, _t).normalize();
+    for (const vehicle of trafficAgents) {
+      vehicle.t = (vehicle.t + vehicle.speedT * dt + 1) % 1;
+      curve.getPointAt(vehicle.t, _p);
+      curve.getTangentAt(vehicle.t, _t).normalize();
       _right.crossVectors(_t, _up).normalize();
-
       _tmpDummy.position.set(
-        _p.x + _right.x * v.laneOffsetX,
+        _p.x + _right.x * vehicle.laneOffsetX,
         0.08,
-        _p.z + _right.z * v.laneOffsetX
+        _p.z + _right.z * vehicle.laneOffsetX
       );
-      _tmpDummy.rotation.set(0, Math.atan2(_t.x * v.direction, _t.z * v.direction) + Math.PI, 0);
+      _tmpDummy.rotation.set(
+        0,
+        Math.atan2(_t.x * vehicle.direction, _t.z * vehicle.direction) + Math.PI,
+        0
+      );
       _tmpDummy.scale.set(1, 1, 1);
       _tmpDummy.updateMatrix();
-
-      if (v.kind === 'cng') {
-        cngLowerInst.setMatrixAt(v.slot, _tmpDummy.matrix);
-        cngCanopyInst.setMatrixAt(v.slot, _tmpDummy.matrix);
-        cngGlassInst.setMatrixAt(v.slot, _tmpDummy.matrix);
-        cngRoofInst.setMatrixAt(v.slot, _tmpDummy.matrix);
-      } else if (v.kind === 'bus') {
-        busBodyInst.setMatrixAt(v.slot, _tmpDummy.matrix);
-        busStripeInst.setMatrixAt(v.slot, _tmpDummy.matrix);
-        busWinInst.setMatrixAt(v.slot, _tmpDummy.matrix);
-      } else {
-        carBaseInst.setMatrixAt(v.slot, _tmpDummy.matrix);
-        carCabinInst.setMatrixAt(v.slot, _tmpDummy.matrix);
-        carGlassInst.setMatrixAt(v.slot, _tmpDummy.matrix);
-      }
+      trafficInst[vehicle.kind].setMatrixAt(vehicle.slot, _tmpDummy.matrix);
     }
-    cngLowerInst.instanceMatrix.needsUpdate = true;
-    cngCanopyInst.instanceMatrix.needsUpdate = true;
-    cngGlassInst.instanceMatrix.needsUpdate = true;
-    cngRoofInst.instanceMatrix.needsUpdate = true;
-    busBodyInst.instanceMatrix.needsUpdate = true;
-    busStripeInst.instanceMatrix.needsUpdate = true;
-    busWinInst.instanceMatrix.needsUpdate = true;
-    carBaseInst.instanceMatrix.needsUpdate = true;
-    carCabinInst.instanceMatrix.needsUpdate = true;
-    carGlassInst.instanceMatrix.needsUpdate = true;
-
-    // River ships gliding softly
-    for (let i = 0; i < boats.length; i++) {
-      const b = boats[i];
-      b.group.position.z = b.baseZ + Math.sin(elapsed * 0.04 * b.speed) * b.range;
+    for (const inst of Object.values(trafficInst)) {
+      inst.instanceMatrix.needsUpdate = true;
     }
 
     // Distance-cull moving PSD doors & walking NPCs far from camera
@@ -2425,6 +2527,7 @@ export function buildChattogramWorld(
   };
 
   const dispose = () => {
+    osmCity.dispose();
     for (const d of disposables) {
       d.dispose();
     }
@@ -2441,13 +2544,14 @@ export function buildChattogramWorld(
     buildingLitMat,
     streetLightBulbs,
     rainLines,
-    waterMesh,
     waterTexture: waterTex,
     cloudsGroup,
     setDoorProgressForStation,
     setInboundDoorProgressForStation,
     setStopMarkersVisible,
     setNightMode,
+    setWetness,
+    setCloudiness,
     setGraphicsConfig,
     updateWorld,
     dispose,

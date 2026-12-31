@@ -147,6 +147,23 @@ export function createBuildingFacadeTexture(
     }
   }
 
+  const facadeWear = ctx.createLinearGradient(0, 0, 0, 512);
+  facadeWear.addColorStop(0, 'rgba(76, 66, 55, 0)');
+  facadeWear.addColorStop(0.76, 'rgba(76, 66, 55, 0.025)');
+  facadeWear.addColorStop(1, 'rgba(76, 66, 55, 0.16)');
+  ctx.fillStyle = facadeWear;
+  ctx.fillRect(0, 0, 256, 512);
+  for (let streak = 0; streak < 12; streak += 1) {
+    const x = (streak * 71 + 23) % 256;
+    const width = 2 + (streak % 3);
+    const grime = ctx.createLinearGradient(x, 0, x, 512);
+    grime.addColorStop(0, 'rgba(92, 77, 62, 0)');
+    grime.addColorStop(0.5, 'rgba(92, 77, 62, 0.025)');
+    grime.addColorStop(1, 'rgba(92, 77, 62, 0.12)');
+    ctx.fillStyle = grime;
+    ctx.fillRect(x, 0, width, 512);
+  }
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;

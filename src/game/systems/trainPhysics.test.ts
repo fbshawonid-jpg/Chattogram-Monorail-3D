@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, statSync } from 'node:fs';
 import {
   createInitialPhysicsState,
   stepTrainPhysics,
@@ -25,6 +26,9 @@ import {
 } from './economy';
 import { computeStopReport } from './scoring';
 import { calculateFare, calculatePassengerFare, LINES, getSpeedLimitAtT } from '../data/routes';
+import { StationAlignedRouteCurve } from '../world/chattogramWorld';
+import { roundPolyline } from '../world/roundPolyline';
+import * as THREE from 'three';
 
 test('monorail accelerates under throttle and obeys max speed cap', () => {
   let state = createInitialPhysicsState(0);
@@ -203,6 +207,117 @@ test('every route station has an OSM map position on its geographic route', () =
         `${line.code} route should pass through ${station.name}`
       );
     }
+  }
+});
+
+test('OSM route curves place every station at its existing stop distance', () => {
+  for (const line of Object.values(LINES)) {
+    const legacyCurve = new THREE.CatmullRomCurve3(
+      line.waypoints.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      false,
+      'catmullrom',
+      0.4
+    );
+    const routeCurve = new StationAlignedRouteCurve(line, legacyCurve.getLength());
+    assert.equal(routeCurve.getLength(), legacyCurve.getLength());
+
+    for (const station of line.stations) {
+      const [longitude, latitude] = station.mapPosition;
+      const expected = new THREE.Vector3(
+        (longitude - 91.8) * 111_320 * Math.cos((22.35 * Math.PI) / 180),
+        9.5,
+        -(latitude - 22.35) * 111_320
+      );
+      assert.ok(
+        routeCurve.getPointAt(station.t).distanceTo(expected) < 0.05,
+        `${line.code} ${station.name} should remain at t=${station.t}`
+      );
+      const before = routeCurve.getTangentAtWorldOffset(station.t * legacyCurve.getLength(), -0.5);
+      const after = routeCurve.getTangentAtWorldOffset(station.t * legacyCurve.getLength(), 0.5);
+      assert.ok(
+        before.dot(after) > 0.999,
+        `${line.code} ${station.name} should be on a straight approach`
+      );
+    }
+  }
+});
+
+test('all coaches stay one physical car spacing apart in either travel direction', () => {
+  for (const line of Object.values(LINES)) {
+    const totalLength = new THREE.CatmullRomCurve3(
+      line.waypoints.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      false,
+      'catmullrom',
+      0.4
+    ).getLength();
+    const curve = new StationAlignedRouteCurve(line, totalLength);
+
+    for (const station of line.stations) {
+      const leadDistance = station.t * totalLength;
+      for (const direction of [-1, 1]) {
+        const cars = Array.from({ length: 4 }, (_, index) =>
+          curve.getPointAtWorldOffset(leadDistance, direction * index * 13)
+        );
+        for (let index = 1; index < cars.length; index += 1) {
+          assert.ok(
+            Math.abs(cars[index - 1].distanceTo(cars[index]) - 13) < 0.15,
+            `${line.code} ${station.name}: adjacent coaches should stay connected`
+          );
+        }
+      }
+    }
+  }
+});
+
+test('sharp track corners are filleted with an approximately 80m minimum radius', () => {
+  const points = roundPolyline(
+    [
+      new THREE.Vector2(0, 0),
+      new THREE.Vector2(200, 0),
+      new THREE.Vector2(200, 200),
+    ],
+    80,
+    4
+  );
+  const radii: number[] = [];
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const a = points[index - 1];
+    const b = points[index];
+    const c = points[index + 1];
+    const ab = a.distanceTo(b);
+    const bc = b.distanceTo(c);
+    const ca = c.distanceTo(a);
+    const doubleArea = Math.abs(
+      (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    );
+    if (doubleArea > 1e-6) radii.push((ab * bc * ca) / (2 * doubleArea));
+  }
+  assert.ok(radii.length > 0);
+  assert.ok(Math.min(...radii) >= 79, 'rounded turn should not be tighter than about 80m');
+});
+
+test('each line OSM section download stays below 2 MB', () => {
+  const manifestUrl = new URL('../../../public/data/manifest.json', import.meta.url);
+  const manifest = JSON.parse(readFileSync(manifestUrl, 'utf8')) as {
+    attribution: string;
+    lines: Record<string, { bytes: number; sections: { id: number; bytes: number }[] }>;
+  };
+  const manifestBytes = statSync(manifestUrl).size;
+  assert.equal(manifest.attribution, '© OpenStreetMap contributors');
+
+  for (const [lineId, lineData] of Object.entries(manifest.lines)) {
+    let actualBytes = 0;
+    for (const section of lineData.sections) {
+      const sectionUrl = new URL(
+        `../../../public/data/sections/${lineId}/${section.id}.json`,
+        import.meta.url
+      );
+      const bytes = statSync(sectionUrl).size;
+      assert.equal(bytes, section.bytes);
+      actualBytes += bytes;
+    }
+    assert.equal(actualBytes, lineData.bytes);
+    assert.ok(actualBytes + manifestBytes < 2_000_000, `${lineId} exceeds the 2 MB download budget`);
   }
 });
 

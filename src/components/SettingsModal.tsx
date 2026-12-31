@@ -89,13 +89,15 @@ export function SettingsModal({
           {/* Weather / Time Cycle */}
           <div>
             <div className="text-xs font-semibold text-[#c5d7dd] mb-2">Lighting & Weather</div>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  { id: 'afternoon', label: 'Afternoon' },
+                  { id: 'afternoon', label: 'Clear' },
+                  { id: 'cloudy', label: 'Cloudy' },
+                  { id: 'morning-fog', label: 'Morning Fog' },
+                  { id: 'rain', label: 'Monsoon' },
                   { id: 'sunset', label: 'Sunset' },
                   { id: 'night', label: 'Night' },
-                  { id: 'rain', label: 'Monsoon' },
                 ] as const
               ).map((w) => (
                 <button

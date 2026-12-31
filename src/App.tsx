@@ -328,7 +328,14 @@ export default function App() {
   }, []);
 
   const handleCycleWeather = useCallback(() => {
-    const order: WeatherMode[] = ['afternoon', 'sunset', 'night', 'rain'];
+    const order: WeatherMode[] = [
+      'afternoon',
+      'cloudy',
+      'morning-fog',
+      'rain',
+      'sunset',
+      'night',
+    ];
     setWeather((prev) => {
       const next = order[(order.indexOf(prev) + 1) % order.length];
       engineRef.current?.applyWeather(next);
