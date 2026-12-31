@@ -30,8 +30,14 @@ export interface StationDef {
   isAirport?: boolean;
   /** Whether this is an interchange hub */
   interchange?: LineId[];
-  /** Real-world search query for Google Maps Places API lookup */
+  /** Legacy place-search phrase from the original station definition */
   mapQuery: string;
+  /** [longitude, latitude] representative location from OpenStreetMap */
+  mapPosition: [number, number];
+  /** OSM feature used as the location reference, if confirmed */
+  osmMatch: string | null;
+  /** Short note about OSM location confidence */
+  mapNote: string;
   /** Short architectural/district note */
   landmark: string;
 }
@@ -49,6 +55,8 @@ export interface LineDef {
   stations: StationDef[];
   /** 3D spline control points [x, y, z] in meters */
   waypoints: [number, number, number][];
+  /** Geographic route centerline [longitude, latitude] for the network map */
+  mapRoute: [number, number][];
 }
 
 export interface FeatureToggles {

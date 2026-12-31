@@ -187,7 +187,7 @@ export function TitleScreen({
             onClick={onOpenMap}
             className="px-4 py-3 rounded-lg bg-[rgba(12,24,30,0.82)] hover:bg-[rgba(20,40,48,0.92)] border border-white/15 text-[#e8f0f2] text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
           >
-            Network Map
+            Network Map (M)
           </button>
         </div>
       </div>
@@ -195,7 +195,7 @@ export function TitleScreen({
       {/* Single flat control hint line at bottom safe margin */}
       <div className="relative z-10 flex items-center justify-between text-xs text-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
         <span className="font-medium">
-          W/Up Throttle · S/Down Brake · Space E-Brake · E Doors · H Horn · C Camera · Esc Pause
+          W/Up Throttle · S/Down Brake · Space E-Brake · E Doors · H Horn · C Camera · M Map · Esc Pause
         </span>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { lazy, memo, Suspense, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
   ArrowDown,
   Bot,
@@ -71,6 +71,10 @@ const TRAINING_STEPS = [
   'Press E (or Doors) to open train & platform doors.',
   'Training complete! Continue along the corridor.',
 ];
+
+const MapMiniMap = lazy(() =>
+  import('./MapMiniMap').then((module) => ({ default: module.MapMiniMap }))
+);
 
 const NextStationCard = memo(function NextStationCard({
   line,
@@ -953,7 +957,7 @@ const TopRightMenu = memo(function TopRightMenu({
             className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/12 cursor-pointer"
           >
             <MapIcon className="w-3.5 h-3.5 text-[#34d399] shrink-0" />
-            <span>Map</span>
+            <span>Map (M)</span>
           </button>
 
           <button
@@ -1028,12 +1032,17 @@ export function DrivingHud(props: DrivingHudProps) {
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between safe-hud-pad">
       <div className="flex w-full shrink-0 flex-col items-center gap-1">
         <div className="flex items-start justify-between gap-2 w-full">
-          <NextStationCard
-            line={props.line}
-            mode={props.mode}
-            showSpeedLimit={props.toggles.speedLimitHud}
-            showBrakingMarker={props.toggles.brakingDistanceIndicator}
-          />
+          <div className="relative flex shrink-0 flex-col items-start gap-1.5">
+            <NextStationCard
+              line={props.line}
+              mode={props.mode}
+              showSpeedLimit={props.toggles.speedLimitHud}
+              showBrakingMarker={props.toggles.brakingDistanceIndicator}
+            />
+            <Suspense fallback={null}>
+              <MapMiniMap lineId={props.line.id} />
+            </Suspense>
+          </div>
 
           <CenterTopBanners
             mode={props.mode}

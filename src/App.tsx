@@ -99,7 +99,6 @@ export default function App() {
   const [bookingInitialFromIdx, setBookingInitialFromIdx] = useState(0);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [engineRetry, setEngineRetry] = useState(0);
-  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
   const [showIosHint, setShowIosHint] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const isIphone = /\biPhone\b/i.test(navigator.userAgent);
@@ -118,12 +117,6 @@ export default function App() {
   useEffect(() => {
     document.body.dataset.state = phase;
   }, [phase]);
-
-  useEffect(() => {
-    const handler = () => setGmpQuotaExceeded(true);
-    window.addEventListener('gmp-quota-exceeded', handler);
-    return () => window.removeEventListener('gmp-quota-exceeded', handler);
-  }, []);
 
   useEffect(() => {
     saveEconomy(economy);
@@ -294,8 +287,15 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (phase === 'title' && engineReady && (e.code === 'Enter' || e.code === 'Space')) {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) return;
+      if (e.code === 'KeyM') {
+        e.preventDefault();
+        setActiveModal((current) => current === 'map' ? 'none' : 'map');
+      } else if (phase === 'title' && engineReady && (e.code === 'Enter' || e.code === 'Space')) {
         if (activeModal !== 'none') return;
         e.preventDefault();
         handleStart();
@@ -468,23 +468,6 @@ export default function App() {
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0b161b]">
-      {gmpQuotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-xs md:text-sm text-center fixed top-0 left-0 right-0 z-50 shadow-sm">
-          <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
-          </span>
-        </div>
-      )}
-
       {/* Isolated Three.js WebGL Mount (never re-rendered on HUD ticks) */}
       <div
         ref={mountRef}

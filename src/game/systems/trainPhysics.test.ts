@@ -189,6 +189,23 @@ test('routes provide valid bilingual stations, fares, and speed limits', () => {
   assert.equal(approachLimit, LINES.line1.stations[1].approachSpeedKmh);
 });
 
+test('every route station has an OSM map position on its geographic route', () => {
+  for (const line of Object.values(LINES)) {
+    assert.ok(line.mapRoute.length >= line.stations.length);
+    for (const station of line.stations) {
+      const [longitude, latitude] = station.mapPosition;
+      assert.ok(longitude >= 91.6 && longitude <= 92.0);
+      assert.ok(latitude >= 22.2 && latitude <= 22.5);
+      assert.ok(
+        line.mapRoute.some(([routeLongitude, routeLatitude]) =>
+          routeLongitude === longitude && routeLatitude === latitude
+        ),
+        `${line.code} route should pass through ${station.name}`
+      );
+    }
+  }
+});
+
 test('reverse caps at 15 km/h, stops at line start, and is blocked when doors open', () => {
   let state = createInitialPhysicsState(50);
   state.direction = -1;

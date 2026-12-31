@@ -1,4 +1,25 @@
 import type { LineDef, LineId } from '../systems/types';
+import OSM_ROUTES from './osm-routes.json';
+
+const stationMapData = (id: keyof typeof OSM_ROUTES.stations) => {
+  const station = OSM_ROUTES.stations[id];
+  if (!station) throw new Error(`Missing OSM location for station "${id}"`);
+  const [longitude, latitude] = station.position;
+  const mapPosition: [number, number] = [longitude, latitude];
+  return {
+    mapPosition,
+    osmMatch: station.osmMatch,
+    mapNote: station.mapNote,
+  };
+};
+
+const mapRoute = (id: LineId): [number, number][] =>
+  OSM_ROUTES.routes[id].map(([longitude, latitude]) => {
+    const position: [number, number] = [longitude, latitude];
+    return position;
+  });
+
+export const OSM_ROUTE_WARNINGS: string[] = OSM_ROUTES.routeWarnings ?? [];
 
 /**
  * Chattogram Monorail Proposed Network — 3 Elevated Lines
@@ -31,6 +52,7 @@ export const LINES: Record<LineId, LineDef> = {
     stations: [
       {
         id: 'bahaddarhat',
+        ...stationMapData('bahaddarhat'),
         name: 'Bahaddarhat',
         bangla: 'বহদ্দারহাট',
         t: 0.04,
@@ -41,6 +63,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'chawkbazar',
+        ...stationMapData('chawkbazar'),
         name: 'Chawkbazar',
         bangla: 'চকবাজার',
         t: 0.24,
@@ -51,6 +74,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'lalkhan',
+        ...stationMapData('lalkhan'),
         name: 'Lalkhan Bazar',
         bangla: 'লালখান বাজার',
         t: 0.44,
@@ -61,6 +85,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'dewanhat',
+        ...stationMapData('dewanhat'),
         name: 'Dewanhat',
         bangla: 'দেওয়ানহাট',
         t: 0.62,
@@ -71,6 +96,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'tigerpass',
+        ...stationMapData('tigerpass'),
         name: 'Tiger Pass',
         bangla: 'টাইগার পাস',
         t: 0.78,
@@ -83,6 +109,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'airport',
+        ...stationMapData('airport'),
         name: 'Shah Amanat Airport',
         bangla: 'শাহ আমানত বিমানবন্দর',
         t: 0.95,
@@ -94,6 +121,7 @@ export const LINES: Record<LineId, LineDef> = {
         landmark: 'Patenga coast & international terminal',
       },
     ],
+    mapRoute: mapRoute('line1'),
   },
   line2: {
     id: 'line2',
@@ -118,6 +146,7 @@ export const LINES: Record<LineId, LineDef> = {
     stations: [
       {
         id: 'citygate',
+        ...stationMapData('citygate'),
         name: 'City Gate',
         bangla: 'সিটি গেট',
         t: 0.05,
@@ -128,6 +157,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'akkhan',
+        ...stationMapData('akkhan'),
         name: 'A.K. Khan',
         bangla: 'এ.কে. খান',
         t: 0.25,
@@ -138,6 +168,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'nimtoli',
+        ...stationMapData('nimtoli'),
         name: 'Nimtoli',
         bangla: 'নিমতলী',
         t: 0.48,
@@ -148,6 +179,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'sadarghat',
+        ...stationMapData('sadarghat'),
         name: 'Sadarghat',
         bangla: 'সদরঘাট',
         t: 0.68,
@@ -159,6 +191,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'firingibazar',
+        ...stationMapData('firingibazar'),
         name: 'Firingi Bazar',
         bangla: 'ফিরিঙ্গি বাজার',
         t: 0.84,
@@ -171,6 +204,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'bashiruzzaman',
+        ...stationMapData('bashiruzzaman'),
         name: 'Bashiruzzaman Sq.',
         bangla: 'বশিরুজ্জামান চত্বর',
         t: 0.96,
@@ -181,6 +215,7 @@ export const LINES: Record<LineId, LineDef> = {
         landmark: 'Southern heritage terminus plaza',
       },
     ],
+    mapRoute: mapRoute('line2'),
   },
   line3: {
     id: 'line3',
@@ -204,6 +239,7 @@ export const LINES: Record<LineId, LineDef> = {
     stations: [
       {
         id: 'oxygen',
+        ...stationMapData('oxygen'),
         name: 'Oxygen',
         bangla: 'অক্সিজেন',
         t: 0.05,
@@ -214,6 +250,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'muradpur',
+        ...stationMapData('muradpur'),
         name: 'Muradpur',
         bangla: 'মুরাদপুর',
         t: 0.27,
@@ -224,6 +261,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'panchlaish',
+        ...stationMapData('panchlaish'),
         name: 'Panchlaish',
         bangla: 'পাঁচলাইশ',
         t: 0.48,
@@ -234,6 +272,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'anderkilla',
+        ...stationMapData('anderkilla'),
         name: 'Anderkilla',
         bangla: 'আন্দরকিল্লা',
         t: 0.68,
@@ -244,6 +283,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'kotwali',
+        ...stationMapData('kotwali'),
         name: 'Kotwali',
         bangla: 'কোতোয়ালী',
         t: 0.83,
@@ -254,6 +294,7 @@ export const LINES: Record<LineId, LineDef> = {
       },
       {
         id: 'firingi_l3',
+        ...stationMapData('firingibazar'),
         name: 'Firingi Bazar',
         bangla: 'ফিরিঙ্গি বাজার',
         t: 0.96,
@@ -265,12 +306,13 @@ export const LINES: Record<LineId, LineDef> = {
         landmark: 'Interchange terminal by the Karnaphuli',
       },
     ],
+    mapRoute: mapRoute('line3'),
   },
 };
 
 export const LINE_LIST: LineDef[] = [LINES.line1, LINES.line2, LINES.line3];
 
-/** Schematic map coordinates are provided by the user's attached diagram */
+/** Existing route diagram provided with the project */
 export const NETWORK_DIAGRAM_PATH =
   '/assets/aistudio/8030A218-43ED-49E4-901F-D8E9461C9B31_fbf0aaec.jpeg';
 
