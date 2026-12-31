@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { LineDef, StationDef } from '../systems/types';
 import { mergeColoredParts, mergeStaticGroup } from '../utils/mergeStatic';
-import { createOsmCityStreamer } from './osmCity';
+import { createOsmCityStreamer, type OsmMapFeatures } from './osmCity';
 import { roundPolyline } from './roundPolyline';
 import {
   createBuildingFacadeTexture,
@@ -252,6 +252,12 @@ export interface ChattogramWorld {
   setWetness: (isWet: boolean) => void;
   setCloudiness: (cloudy: boolean) => void;
   setGraphicsConfig: (cfg: WorldGraphicsConfig) => void;
+  getMapFeaturesNear: (
+    center: THREE.Vector2,
+    radiusM: number,
+    maxRoads?: number,
+    maxBuildings?: number
+  ) => OsmMapFeatures;
   updateWorld: (
     dt: number,
     elapsed: number,
@@ -2453,6 +2459,7 @@ export function buildChattogramWorld(
     setWetness,
     setCloudiness,
     setGraphicsConfig,
+    getMapFeaturesNear: osmCity.getMapFeaturesNear,
     updateWorld,
     dispose,
   };

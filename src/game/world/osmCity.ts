@@ -51,12 +51,46 @@ interface SectionGroup {
   }[];
 }
 
+export interface OsmMapFeatures {
+  roads: { kind: number; points: [number, number][] }[];
+  buildings: [number, number][][];
+}
+
 function geoToWorld(longitude: number, latitude: number): THREE.Vector2 {
   return new THREE.Vector2(
     (longitude - CITY_ORIGIN_LON) * METERS_PER_DEGREE *
       Math.cos((CITY_ORIGIN_LAT * Math.PI) / 180),
     -(latitude - CITY_ORIGIN_LAT) * METERS_PER_DEGREE
   );
+}
+
+function polylineIntersectsCircle(
+  points: THREE.Vector2[],
+  center: THREE.Vector2,
+  radiusSquared: number
+): boolean {
+  for (let index = 0; index < points.length; index += 1) {
+    const point = points[index];
+    if (point.distanceToSquared(center) <= radiusSquared) return true;
+    if (index === 0) continue;
+    const previous = points[index - 1];
+    const dx = point.x - previous.x;
+    const dy = point.y - previous.y;
+    const lengthSquared = dx * dx + dy * dy;
+    const projection = lengthSquared === 0
+      ? 0
+      : THREE.MathUtils.clamp(
+          ((center.x - previous.x) * dx + (center.y - previous.y) * dy) / lengthSquared,
+          0,
+          1
+        );
+    const nearX = previous.x + dx * projection;
+    const nearY = previous.y + dy * projection;
+    const offsetX = center.x - nearX;
+    const offsetY = center.y - nearY;
+    if (offsetX * offsetX + offsetY * offsetY <= radiusSquared) return true;
+  }
+  return false;
 }
 
 function unpackPath(values: PackedPath): [number, number][] {
@@ -731,6 +765,12 @@ export function createOsmCityStreamer(
   requestAt: (distanceM: number) => void;
   setLowQuality: (low: boolean) => void;
   setDensity: (density: number) => void;
+  getMapFeaturesNear: (
+    center: THREE.Vector2,
+    radiusM: number,
+    maxRoads?: number,
+    maxBuildings?: number
+  ) => OsmMapFeatures;
   update: (dt: number, center: THREE.Vector3) => void;
   dispose: () => void;
 } {
@@ -887,6 +927,44 @@ export function createOsmCityStreamer(
     streetLife.setDensity(density);
   };
 
+  const getMapFeaturesNear = (
+    center: THREE.Vector2,
+    radiusM: number,
+    maxRoads = 220,
+    maxBuildings = 180
+  ): OsmMapFeatures => {
+    const radiusSquared = radiusM * radiusM;
+    const mapRoads: OsmMapFeatures['roads'] = [];
+    const mapBuildings: OsmMapFeatures['buildings'] = [];
+    for (const section of loaded.values()) {
+      for (const road of section.roads) {
+        if (mapRoads.length >= maxRoads) break;
+        if (!polylineIntersectsCircle(road.points, center, radiusSquared)) continue;
+        mapRoads.push({
+          kind: road.kind,
+          points: road.points.map(({ x, y }) => [x, y]),
+        });
+      }
+      for (const footprint of section.buildingFootprints) {
+        if (mapBuildings.length >= maxBuildings || footprint.length < 3) break;
+        let centerX = 0;
+        let centerY = 0;
+        for (const point of footprint) {
+          centerX += point.x;
+          centerY += point.y;
+        }
+        centerX /= footprint.length;
+        centerY /= footprint.length;
+        const offsetX = centerX - center.x;
+        const offsetY = centerY - center.y;
+        if (offsetX * offsetX + offsetY * offsetY > radiusSquared) continue;
+        mapBuildings.push(footprint.map(({ x, y }) => [x, y]));
+      }
+      if (mapRoads.length >= maxRoads && mapBuildings.length >= maxBuildings) break;
+    }
+    return { roads: mapRoads, buildings: mapBuildings };
+  };
+
   const update = (dt: number, center: THREE.Vector3) => {
     streetLife.update(dt, center, activeSection);
     for (const section of loaded.values()) {
@@ -917,5 +995,5 @@ export function createOsmCityStreamer(
   };
 
   requestAt(0);
-  return { requestAt, setLowQuality, setDensity, update, dispose };
+  return { requestAt, setLowQuality, setDensity, getMapFeaturesNear, update, dispose };
 }

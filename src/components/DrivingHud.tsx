@@ -40,6 +40,7 @@ interface DrivingHudProps {
   announcementsMuted: boolean;
   toggles: FeatureToggles;
   economy: EconomyState;
+  mapOpen: boolean;
   onThrottleHeldChange: (held: boolean) => void;
   onBrakeHeldChange: (held: boolean) => void;
   onReverseHeldChange: (held: boolean) => void;
@@ -329,7 +330,7 @@ const ReverseTrigger = memo(function ReverseTrigger({
       onLostPointerCapture={handleUp}
       onContextMenu={(e) => e.preventDefault()}
       aria-label="Hold to Reverse"
-      className={`pointer-events-auto relative overflow-hidden no-touch-callout w-[108px] h-[44px] sm:w-[128px] sm:h-[46px] rounded-xl border shadow-lg shadow-black/40 flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+      className={`pointer-events-auto relative overflow-hidden no-touch-callout w-[78px] h-[34px] sm:w-[84px] sm:h-[36px] rounded-lg border shadow-lg shadow-black/40 flex items-center justify-center gap-1 cursor-pointer transition-colors ${
         reversing
           ? 'bg-sky-700/90 border-sky-300 text-white'
           : canReverse
@@ -337,9 +338,9 @@ const ReverseTrigger = memo(function ReverseTrigger({
             : 'bg-[rgba(14,22,28,0.68)] border-white/15 text-[#7a9099]'
       }`}
     >
-      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-      <span className="text-[11px] sm:text-xs font-display font-extrabold tracking-wider leading-none">
-        REVERSE
+      <RotateCcw className="w-3 h-3 shrink-0" />
+      <span className="text-[9px] sm:text-[10px] font-display font-extrabold tracking-wider leading-none">
+        REV
       </span>
       <span className="hidden md:inline text-[9px] font-mono-num opacity-75">R</span>
     </button>
@@ -392,7 +393,7 @@ const BrakeTrigger = memo(function BrakeTrigger({
       onLostPointerCapture={handleUp}
       onContextMenu={(e) => e.preventDefault()}
       aria-label="Hold to Brake"
-      className={`pointer-events-auto relative overflow-hidden no-touch-callout w-[108px] h-[72px] sm:w-[128px] sm:h-[76px] rounded-xl bg-[rgba(14,22,28,0.92)] border active:border-amber-200 shadow-xl shadow-black/45 flex flex-col items-center justify-center cursor-pointer ${
+      className={`pointer-events-auto relative overflow-hidden no-touch-callout w-[78px] h-[48px] sm:w-[84px] sm:h-[50px] rounded-lg bg-[rgba(14,22,28,0.92)] border active:border-amber-200 shadow-xl shadow-black/45 flex flex-col items-center justify-center cursor-pointer ${
         brakeEngaged ? 'border-amber-300' : 'border-amber-400/55'
       }`}
     >
@@ -400,10 +401,10 @@ const BrakeTrigger = memo(function BrakeTrigger({
         className="absolute bottom-0 left-0 right-0 bg-amber-500/45 transition-[height] duration-75"
         style={{ height: `${brakePct}%` }}
       />
-      <span className="relative z-10 text-xs sm:text-sm font-display font-extrabold tracking-wider text-amber-100 leading-none">
+      <span className="relative z-10 text-[10px] sm:text-xs font-display font-extrabold tracking-wider text-amber-100 leading-none">
         BRAKE
       </span>
-      <span className="relative z-10 text-[10px] font-mono-num font-bold text-white/95 mt-1 leading-none">
+      <span className="relative z-10 text-[9px] font-mono-num font-bold text-white/95 mt-1 leading-none">
         {brakeEngaged ? 'HOLD' : `B-${String(brakePct).padStart(2, '0')}`}
         <span className="hidden md:inline text-amber-200/80 ml-1">S</span>
       </span>
@@ -457,16 +458,16 @@ const ThrottleTrigger = memo(function ThrottleTrigger({
       onLostPointerCapture={handleUp}
       onContextMenu={(e) => e.preventDefault()}
       aria-label="Hold to Move Forward"
-      className="pointer-events-auto relative overflow-hidden no-touch-callout w-[112px] h-[84px] sm:w-[136px] sm:h-[88px] rounded-xl bg-[rgba(12,28,24,0.92)] border border-emerald-400/65 active:border-emerald-200 shadow-xl shadow-black/45 flex flex-col items-center justify-center cursor-pointer"
+      className="pointer-events-auto relative overflow-hidden no-touch-callout w-[82px] h-[48px] sm:w-[88px] sm:h-[50px] rounded-lg bg-[rgba(12,28,24,0.92)] border border-emerald-400/65 active:border-emerald-200 shadow-xl shadow-black/45 flex flex-col items-center justify-center cursor-pointer"
     >
       <div
         className="absolute bottom-0 left-0 right-0 bg-emerald-500/45 transition-[height] duration-75"
         style={{ height: `${reversing ? 0 : throttlePct}%` }}
       />
-      <span className="relative z-10 text-xs sm:text-sm font-display font-extrabold tracking-wider text-emerald-100 leading-none">
-        FORWARD
+      <span className="relative z-10 text-[10px] sm:text-xs font-display font-extrabold tracking-wider text-emerald-100 leading-none">
+        FWD
       </span>
-      <span className="relative z-10 text-[10px] font-mono-num font-bold text-white/95 mt-1 leading-none">
+      <span className="relative z-10 text-[9px] font-mono-num font-bold text-white/95 mt-1 leading-none">
         {reversing ? 'FWD' : `P+${String(throttlePct).padStart(2, '0')}`}
         <span className="hidden md:inline text-emerald-200/80 ml-1">W</span>
       </span>
@@ -476,11 +477,13 @@ const ThrottleTrigger = memo(function ThrottleTrigger({
 
 const CenterActionPill = memo(function CenterActionPill({
   showSpeedLimit,
+  hideSpeed = false,
   onToggleDoors,
   onHorn,
   onEmergencyBrake,
 }: {
   showSpeedLimit: boolean;
+  hideSpeed?: boolean;
   onToggleDoors: () => void;
   onHorn: () => void;
   onEmergencyBrake: () => void;
@@ -493,26 +496,28 @@ const CenterActionPill = memo(function CenterActionPill({
   const emergencyBrake = useHudSelector((s) => s.emergencyBrake);
 
   return (
-    <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-[rgba(12,24,30,0.88)] border border-white/14 shadow-xl shadow-black/35">
-      <div className="flex items-baseline gap-1 pr-1.5 sm:pr-2 border-r border-white/12">
-        <span
-          data-testid="hud-speed"
-          className={`font-mono-num text-xl sm:text-2xl font-bold leading-none ${
-            overspeed ? 'text-[#f87171]' : reversing ? 'text-sky-300' : 'text-[#f4f7f8]'
-          }`}
-        >
-          {reversing ? 'R ' : ''}
-          {speed}
-        </span>
-        <div className="flex flex-col leading-none">
-          <span className="text-[9px] text-[#9eb6bf]">km/h</span>
-          {showSpeedLimit && (
-            <span className="text-[8px] font-mono-num text-[#68a3ad]">
-              {reversing ? 'R15' : `L${speedLimitKmh}`}
-            </span>
-          )}
+    <div className="pointer-events-auto flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-[rgba(12,24,30,0.88)] border border-white/14 shadow-xl shadow-black/35">
+      {!hideSpeed && (
+        <div className="flex items-baseline gap-1 pr-1.5 sm:pr-2 border-r border-white/12">
+          <span
+            data-testid="hud-speed"
+            className={`font-mono-num text-xl sm:text-2xl font-bold leading-none ${
+              overspeed ? 'text-[#f87171]' : reversing ? 'text-sky-300' : 'text-[#f4f7f8]'
+            }`}
+          >
+            {reversing ? 'R ' : ''}
+            {speed}
+          </span>
+          <div className="flex flex-col leading-none">
+            <span className="text-[9px] text-[#9eb6bf]">km/h</span>
+            {showSpeedLimit && (
+              <span className="text-[8px] font-mono-num text-[#68a3ad]">
+                {reversing ? 'R15' : `L${speedLimitKmh}`}
+              </span>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       <button
         type="button"
@@ -532,7 +537,7 @@ const CenterActionPill = memo(function CenterActionPill({
         ) : (
           <DoorClosed className="w-3.5 h-3.5 shrink-0" />
         )}
-        <span className="hidden sm:inline">Doors</span>
+        <span className={hideSpeed ? 'hidden' : 'hidden sm:inline'}>Doors</span>
       </button>
 
       <button
@@ -547,7 +552,7 @@ const CenterActionPill = memo(function CenterActionPill({
         className="h-8 px-2 sm:px-2.5 rounded-lg bg-white/10 hover:bg-white/18 text-[#e6f0f2] text-[11px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap"
       >
         <Megaphone className="w-3.5 h-3.5 shrink-0" />
-        <span className="hidden sm:inline">Horn</span>
+        <span className={hideSpeed ? 'hidden' : 'hidden sm:inline'}>Horn</span>
       </button>
 
       <button
@@ -566,43 +571,8 @@ const CenterActionPill = memo(function CenterActionPill({
         }`}
       >
         <OctagonAlert className="w-3.5 h-3.5 shrink-0" />
-        <span className="hidden sm:inline">E-Brake</span>
+        <span className={hideSpeed ? 'hidden' : 'hidden sm:inline'}>E-Brake</span>
       </button>
-    </div>
-  );
-});
-
-const CameraBar = memo(function CameraBar({
-  onSetCamera,
-}: {
-  onSetCamera: (cam: CameraMode) => void;
-}) {
-  const cameraMode = useHudSelector((s) => s.cameraMode);
-  const modes: { id: CameraMode; label: string }[] = [
-    { id: 'cockpit', label: 'Cockpit' },
-    { id: 'chase', label: 'Chase' },
-    { id: 'passenger', label: 'Passenger' },
-    { id: 'orbit', label: 'Orbit' },
-  ];
-
-  return (
-    <div className="camera-bar pointer-events-auto flex w-fit max-w-[calc(100vw-1rem)] items-center gap-1 overflow-x-auto rounded-xl border border-white/14 bg-[rgba(12,24,30,0.88)] p-1 shadow-xl shadow-black/35">
-      {modes.map(({ id, label }) => (
-        <button
-          key={id}
-          type="button"
-          aria-pressed={cameraMode === id}
-          onClick={() => onSetCamera(id)}
-          className={`flex min-h-11 min-w-[92px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold transition-colors ${
-            cameraMode === id
-              ? 'bg-[#0E7C7B] text-white'
-              : 'text-[#d3e2e7] hover:bg-white/10'
-          }`}
-        >
-          <Camera className="h-3.5 w-3.5 shrink-0 text-[#5cf0e8]" />
-          <span>{label}</span>
-        </button>
-      ))}
     </div>
   );
 });
@@ -784,6 +754,9 @@ const TopRightMenu = memo(function TopRightMenu({
   announcementsMuted,
   toggles,
   economy,
+  onEmergencyBrake,
+  onToggleDoors,
+  onHorn,
   onToggleHeadlights,
   onToggleWipers,
   onToggleAutoPilot,
@@ -794,17 +767,26 @@ const TopRightMenu = memo(function TopRightMenu({
   onOpenSettings,
   onToggleMute,
   onToggleAnnouncementsMute,
+  onSetCamera,
   onPause,
   fpsRef,
 }: Omit<
   DrivingHudProps,
-  'line' | 'onThrottleHeldChange' | 'onBrakeHeldChange' | 'onReverseHeldChange' | 'onEmergencyBrake' | 'onToggleDoors' | 'onHorn' | 'onSetCamera' | 'onBoardTrain' | 'onExitTrain'
+  'line' | 'mapOpen' | 'onThrottleHeldChange' | 'onBrakeHeldChange' | 'onReverseHeldChange' | 'onBoardTrain' | 'onExitTrain'
 >) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
   const [showFps, setShowFps] = useState(true);
   const headlightsOn = useHudSelector((s) => s.headlightsOn);
   const wipersOn = useHudSelector((s) => s.wipersOn);
   const peakActive = useHudSelector((s) => s.peakActive);
+  const cameraMode = useHudSelector((s) => s.cameraMode);
+  const cameraModes: { id: CameraMode; label: string }[] = [
+    { id: 'cockpit', label: 'Cockpit' },
+    { id: 'chase', label: 'Chase' },
+    { id: 'passenger', label: 'Passenger' },
+    { id: 'orbit', label: 'Orbit' },
+  ];
   return (
     <div className="pointer-events-auto relative flex flex-col items-end shrink-0">
       <div className="flex items-center gap-1">
@@ -813,6 +795,7 @@ const TopRightMenu = memo(function TopRightMenu({
           data-testid="hud-menu-toggle"
           onClick={(e) => {
             e.currentTarget.blur();
+            setCameraMenuOpen(false);
             setMenuOpen((v) => !v);
           }}
           aria-label={menuOpen ? 'Close Menu' : 'Open Menu'}
@@ -833,6 +816,7 @@ const TopRightMenu = memo(function TopRightMenu({
           onClick={(e) => {
             e.currentTarget.blur();
             setMenuOpen(false);
+            setCameraMenuOpen(false);
             onPause();
           }}
           aria-label="Pause Simulation"
@@ -841,7 +825,67 @@ const TopRightMenu = memo(function TopRightMenu({
         >
           <Pause className="w-4 h-4" />
         </button>
+
+        <button
+          type="button"
+          data-testid="hud-camera-toggle"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            setMenuOpen(false);
+            setCameraMenuOpen((v) => !v);
+          }}
+          aria-label={cameraMenuOpen ? 'Close Camera Options' : 'Camera Options'}
+          aria-expanded={cameraMenuOpen}
+          title="Camera"
+          className={`h-9 w-9 flex items-center justify-center rounded-lg border shadow-lg shadow-black/25 cursor-pointer transition-colors ${
+            cameraMenuOpen
+              ? 'bg-[#0E7C7B] border-[#3ee4dc]/60 text-white'
+              : 'bg-[rgba(12,24,30,0.88)] border-white/14 hover:bg-[rgba(20,38,46,0.94)] text-[#e6f0f2]'
+          }`}
+        >
+          <Camera className="w-4 h-4" />
+        </button>
       </div>
+
+      {cameraMenuOpen && (
+        <div
+          data-testid="camera-menu-panel"
+          className="absolute top-11 right-0 z-30 w-[184px] flex flex-col gap-1 p-2 rounded-xl bg-[rgba(12,24,30,0.96)] border border-white/15 shadow-2xl shadow-black/50"
+        >
+          {cameraModes.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={cameraMode === id}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onSetCamera(id);
+                setCameraMenuOpen(false);
+              }}
+              className={`flex min-h-9 items-center gap-2 px-2.5 rounded-lg text-left text-xs font-semibold cursor-pointer ${
+                cameraMode === id
+                  ? 'bg-[#0E7C7B] text-white'
+                  : 'text-[#d3e2e7] hover:bg-white/10'
+              }`}
+            >
+              <Camera className="h-3.5 w-3.5 text-[#5cf0e8]" />
+              <span>{label}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onResetView();
+              setCameraMenuOpen(false);
+            }}
+            className="mt-1 flex min-h-9 items-center gap-2 px-2.5 rounded-lg border-t border-white/10 text-left text-xs font-semibold text-[#d3e2e7] hover:bg-white/10 cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-[#9edbd8]" />
+            <span>Recentre view</span>
+          </button>
+        </div>
+      )}
 
       {/* Kept mounted via hidden class so fpsRef receives direct engine updates safely */}
       <div
@@ -921,6 +965,16 @@ const TopRightMenu = memo(function TopRightMenu({
             </button>
           )}
         </div>
+
+        {mode !== 'passenger' && (
+          <CenterActionPill
+            showSpeedLimit={false}
+            hideSpeed
+            onToggleDoors={onToggleDoors}
+            onHorn={onHorn}
+            onEmergencyBrake={onEmergencyBrake}
+          />
+        )}
 
         <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-white/10 text-[11px] font-semibold text-[#e6f0f2]">
           <button
@@ -1028,6 +1082,7 @@ const TopRightMenu = memo(function TopRightMenu({
 });
 
 export function DrivingHud(props: DrivingHudProps) {
+  const cameraMode = useHudSelector((snapshot) => snapshot.cameraMode);
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between safe-hud-pad">
       <div className="flex w-full shrink-0 flex-col items-center gap-1">
@@ -1039,9 +1094,11 @@ export function DrivingHud(props: DrivingHudProps) {
               showSpeedLimit={props.toggles.speedLimitHud}
               showBrakingMarker={props.toggles.brakingDistanceIndicator}
             />
-            <Suspense fallback={null}>
-              <MapMiniMap lineId={props.line.id} />
-            </Suspense>
+            {cameraMode !== 'cockpit' && !props.mapOpen && (
+              <Suspense fallback={null}>
+                <MapMiniMap lineId={props.line.id} />
+              </Suspense>
+            )}
           </div>
 
           <CenterTopBanners
@@ -1056,6 +1113,9 @@ export function DrivingHud(props: DrivingHudProps) {
             announcementsMuted={props.announcementsMuted}
             toggles={props.toggles}
             economy={props.economy}
+            onEmergencyBrake={props.onEmergencyBrake}
+            onToggleDoors={props.onToggleDoors}
+            onHorn={props.onHorn}
             onToggleHeadlights={props.onToggleHeadlights}
             onToggleWipers={props.onToggleWipers}
             onToggleAutoPilot={props.onToggleAutoPilot}
@@ -1066,12 +1126,12 @@ export function DrivingHud(props: DrivingHudProps) {
             onOpenSettings={props.onOpenSettings}
             onToggleMute={props.onToggleMute}
             onToggleAnnouncementsMute={props.onToggleAnnouncementsMute}
+            onSetCamera={props.onSetCamera}
             onPause={props.onPause}
             fpsRef={props.fpsRef}
           />
         </div>
 
-        <CameraBar onSetCamera={props.onSetCamera} />
       </div>
 
       {/* Bottom Row: Compact Trigger Controls / Passenger Cards */}
@@ -1086,16 +1146,10 @@ export function DrivingHud(props: DrivingHudProps) {
           />
         ) : (
           <div className="flex items-end justify-between gap-2 w-full">
-            <div className="flex flex-col items-start gap-2">
+            <div className="flex flex-col items-start gap-1.5">
               <ReverseTrigger onReverseHeldChange={props.onReverseHeldChange} />
               <BrakeTrigger onBrakeHeldChange={props.onBrakeHeldChange} />
             </div>
-            <CenterActionPill
-              showSpeedLimit={props.toggles.speedLimitHud}
-              onToggleDoors={props.onToggleDoors}
-              onHorn={props.onHorn}
-              onEmergencyBrake={props.onEmergencyBrake}
-            />
             <ThrottleTrigger onThrottleHeldChange={props.onThrottleHeldChange} />
           </div>
         )}

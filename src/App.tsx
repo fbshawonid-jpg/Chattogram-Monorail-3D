@@ -152,6 +152,7 @@ export default function App() {
             onHudUpdate: (snapshot) => {
               hudStore.setSnapshot(snapshot);
             },
+            onOpenMap: () => setActiveModal('map'),
             onFpsUpdate: (fps) => {
               if (fpsRef.current) {
                 fpsRef.current.textContent = `${fps} FPS`;
@@ -533,6 +534,7 @@ export default function App() {
         <DrivingHud
           line={LINES[lineId]}
           mode={mode}
+          mapOpen={activeModal === 'map'}
           weather={weather}
           muted={muted}
           announcementsMuted={announcementsMuted}

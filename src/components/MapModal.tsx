@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { MapPin, X } from 'lucide-react';
 import { LINE_LIST, NETWORK_DIAGRAM_PATH, OSM_ROUTE_WARNINGS } from '../game/data/routes';
 import type { LineId, StationDef } from '../game/systems/types';
+import { useHudSelector } from '../game/systems/hudStore';
 import { OpenFreeMap } from './OpenFreeMap';
 
 interface MapModalProps {
@@ -14,6 +15,9 @@ export function MapModal({ activeLineId, onSelectLine, onClose }: MapModalProps)
   const [tab, setTab] = useState<'map' | 'diagram'>('map');
   const activeLine = LINE_LIST.find((line) => line.id === activeLineId) ?? LINE_LIST[0];
   const [selectedStation, setSelectedStation] = useState<StationDef | null>(activeLine.stations[0]);
+  const trainProgress = useHudSelector((snapshot) =>
+    snapshot.distanceAlongM / Math.max(snapshot.totalLengthM, 1)
+  );
 
   const selectStation = (stationId: string) => {
     for (const line of LINE_LIST) {
@@ -150,6 +154,7 @@ export function MapModal({ activeLineId, onSelectLine, onClose }: MapModalProps)
                 activeLineId={activeLineId}
                 selectedStationId={selectedStation?.id}
                 onSelectStation={selectStation}
+                trainProgress={trainProgress}
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center p-4 bg-[#e8eff2]">

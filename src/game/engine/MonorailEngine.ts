@@ -21,7 +21,7 @@ import {
   type ChattogramWorld,
   type CommuterFigure,
 } from '../world/chattogramWorld';
-import { LINES, getSpeedLimitAtT } from '../data/routes';
+import { LINES, getOsmRoute, getSpeedLimitAtT } from '../data/routes';
 import {
   createInitialPhysicsState,
   stepTrainPhysics,
@@ -66,6 +66,7 @@ export interface DebugStats {
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onStopComplete: (report: StopScoreReport, isFinalStop: boolean) => void;
+  onOpenMap?: () => void;
   onPassengerTapPrompt?: () => void;
   onFpsUpdate?: (fps: number) => void;
   onDebugUpdate?: (stats: DebugStats) => void;
@@ -193,6 +194,9 @@ const _lookDir = new THREE.Vector3();
 const _leadDelta = new THREE.Vector3();
 const _prevLeadPos = new THREE.Vector3();
 const _trackRight = new THREE.Vector3();
+const _cockpitMapForward = new THREE.Vector3();
+const MAX_PASSENGER_LOOK_YAW = (120 * Math.PI) / 180;
+const MAX_COCKPIT_LOOK_YAW = Math.PI;
 
 interface AiMonorail {
   rig: MonorailRig;
@@ -377,6 +381,15 @@ export class MonorailEngine {
 
   private world: ChattogramWorld | null = null;
   private rig: MonorailRig | null = null;
+  private cockpitMapCenter = new THREE.Vector2();
+  private cockpitMapFetchCenter = new THREE.Vector2(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY);
+  private cockpitMapLastFetchMs = Number.NEGATIVE_INFINITY;
+  private cockpitMapFeatures: ReturnType<ChattogramWorld['getMapFeaturesNear']> = {
+    roads: [],
+    buildings: [],
+  };
+  private cockpitMapRoute: [number, number][] = [];
+  private cockpitMapRouteId: LineId | null = null;
   private aiTrains: AiMonorail[] = [];
   private aiStationPsdTargets: number[] = [];
   private audio = new TransitAudioEngine();
@@ -470,6 +483,10 @@ export class MonorailEngine {
   private isDragging = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
+  private pointerDownX = 0;
+  private pointerDownY = 0;
+  private cockpitScreenRaycaster = new THREE.Raycaster();
+  private pointerNdc = new THREE.Vector2();
 
   private callbacks: EngineCallbacks;
   private frameId = 0;
@@ -1949,12 +1966,14 @@ export class MonorailEngine {
     _camForward.set(0, 0, -1).applyQuaternion(lead.quaternion).normalize();
     _camRight.crossVectors(_camForward, _worldUp).normalize();
 
-    // Dynamic FOV widening (58° at standstill -> 74° at 90+ km/h) + subtle scroll zoom in interior views
+    // Widen the cockpit view to keep the forward track clear, with subtle scroll zoom indoors.
     const speedKmh = mpsToKmh(this.physics.speedMps);
     const speedRatio = Math.min(1, Math.max(0, speedKmh / 90));
     const zoomOff =
       this.cameraMode === 'cockpit' || this.cameraMode === 'passenger' ? this.zoomFovOffset : 0;
-    const targetFov = Math.max(36, Math.min(88, 58 + speedRatio * 16 + zoomOff));
+    const baseFov = this.cameraMode === 'cockpit' ? 66 : 58;
+    const speedFov = this.cameraMode === 'cockpit' ? 12 : 16;
+    const targetFov = Math.max(36, Math.min(88, baseFov + speedRatio * speedFov + zoomOff));
     const fovBlend = 1 - Math.exp(-6.5 * dt);
     const nextFov = this.currentFov + (targetFov - this.currentFov) * fovBlend;
     if (Math.abs(nextFov - this.currentFov) > 0.05) {
@@ -2025,7 +2044,7 @@ export class MonorailEngine {
     if (this.cameraMode === 'cockpit') {
       _desiredCamPos
         .copy(lead.position)
-        .addScaledVector(_worldUp, 2.72 + shakeY)
+        .addScaledVector(_worldUp, 2.98 + shakeY)
         .addScaledVector(_camRight, shakeX)
         .addScaledVector(_camForward, 5.05);
 
@@ -2131,6 +2150,54 @@ export class MonorailEngine {
     const align = evaluateStopAlignment(this.physics.distanceM, nextSimDist);
     const speedKmh = mpsToKmh(this.physics.speedMps);
     const distanceToNextM = nextSimDist - this.physics.distanceM;
+    const nextStationDef =
+      line.stations[this.nextStationIdx] ?? line.stations[line.stations.length - 1];
+    const lead = this.rig?.cars[0];
+    if (this.cockpitMapRouteId !== this.lineId) {
+      this.cockpitMapRouteId = this.lineId;
+      this.cockpitMapRoute = getOsmRoute(this.lineId);
+    }
+    if (lead && this.world) {
+      this.cockpitMapCenter.set(lead.position.x, lead.position.z);
+      if (
+        now - this.cockpitMapLastFetchMs > 700 ||
+        this.cockpitMapFetchCenter.distanceToSquared(this.cockpitMapCenter) > 3_600
+      ) {
+        this.cockpitMapFeatures = this.world.getMapFeaturesNear(
+          this.cockpitMapCenter,
+          260,
+          220,
+          180
+        );
+        this.cockpitMapFetchCenter.copy(this.cockpitMapCenter);
+        this.cockpitMapLastFetchMs = now;
+      }
+      _cockpitMapForward.set(0, 0, -1).applyQuaternion(lead.quaternion);
+      _cockpitMapForward.multiplyScalar(this.physics.direction).normalize();
+    }
+    this.rig?.updateCockpit({
+      speedKmh,
+      speedLimitKmh,
+      throttle: this.physics.throttle,
+      brake: this.physics.brake,
+      airPressureBar: this.physics.emergencyBrake ? 0 : (1 - this.physics.brake) * 8,
+      progress01: Math.min(1, Math.max(0, trackDist / Math.max(this.world.totalLengthM, 1))),
+      direction: this.physics.direction,
+      doorState: this.doors.state,
+      headlightsOn: this.headlightsOn,
+      wipersOn: this.wipersOn,
+      emergencyBrake: this.physics.emergencyBrake,
+      lineCode: line.code,
+      lineHex: line.colorHex,
+      nextStation: nextStationDef.name,
+      nextStationBangla: nextStationDef.bangla,
+      stations: line.stations.map(({ name, t }) => ({ name, t })),
+      mapRoads: this.cockpitMapFeatures.roads,
+      mapBuildings: this.cockpitMapFeatures.buildings,
+      mapRoute: this.cockpitMapRoute,
+      mapCenter: [this.cockpitMapCenter.x, this.cockpitMapCenter.y],
+      mapHeading: [_cockpitMapForward.x, _cockpitMapForward.z],
+    });
     const reduceSpeedWarning =
       this.mode !== 'passenger' &&
       (speedKmh > speedLimitKmh + 2 || (distanceToNextM > 8 && distanceToNextM < 165 && speedKmh > 35));
@@ -2932,6 +2999,14 @@ export class MonorailEngine {
     }
 
     this.stepSimulation(dt);
+    if (this.rig) {
+      const targetLever =
+        this.physics.emergencyBrake
+          ? 0.62
+          : this.physics.brake * 0.52 - this.physics.throttle * 0.52;
+      this.rig.cockpitLever.rotation.x +=
+        (targetLever - this.rig.cockpitLever.rotation.x) * (1 - Math.exp(-12 * dt));
+    }
     if (this.shouldUseBloom() && this.composer) {
       this.composer.render();
     } else {
@@ -2995,9 +3070,13 @@ export class MonorailEngine {
     this.audio.unlock();
     if (this.phase !== 'playing') return;
     if (this.cameraMode !== 'cockpit' && this.cameraMode !== 'passenger') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     this.isDragging = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
+    this.pointerDownX = e.clientX;
+    this.pointerDownY = e.clientY;
+    this.renderer.domElement.setPointerCapture(e.pointerId);
   };
 
   private onPointerMove = (e: PointerEvent): void => {
@@ -3007,12 +3086,39 @@ export class MonorailEngine {
     const dy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
-    // Smooth 360° exponential-inertia look yaw & clamped vertical pitch (-60° to +70°)
-    this.targetLookYaw += dx * 0.006;
+    const maxLookYaw =
+      this.cameraMode === 'cockpit'
+        ? MAX_COCKPIT_LOOK_YAW
+        : MAX_PASSENGER_LOOK_YAW;
+    this.targetLookYaw = Math.max(
+      -maxLookYaw,
+      Math.min(maxLookYaw, this.targetLookYaw + dx * 0.006)
+    );
     this.targetLookPitch = Math.max(-1.047, Math.min(1.222, this.targetLookPitch - dy * 0.005));
   };
 
-  private onPointerUp = (): void => {
+  private onPointerUp = (e: PointerEvent): void => {
+    const isTap =
+      this.isDragging &&
+      Math.hypot(e.clientX - this.pointerDownX, e.clientY - this.pointerDownY) < 8;
+    this.isDragging = false;
+    if (!isTap || this.phase !== 'playing' || this.cameraMode !== 'cockpit') return;
+
+    const canvas = this.renderer.domElement;
+    const bounds = canvas.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0 || !this.rig?.cockpitMapScreen.visible) return;
+    this.pointerNdc.set(
+      ((e.clientX - bounds.left) / bounds.width) * 2 - 1,
+      -((e.clientY - bounds.top) / bounds.height) * 2 + 1
+    );
+    this.cockpitScreenRaycaster.setFromCamera(this.pointerNdc, this.camera);
+    const [hit] = this.cockpitScreenRaycaster.intersectObject(this.rig.cockpitMapScreen, false);
+    if (hit?.uv && hit.uv.x >= 354 / 1024 && hit.uv.x <= 670 / 1024) {
+      this.callbacks.onOpenMap?.();
+    }
+  };
+
+  private onPointerCancel = (): void => {
     this.isDragging = false;
   };
 
@@ -3058,6 +3164,7 @@ export class MonorailEngine {
     el.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerCancel);
     el.addEventListener('wheel', this.onWheel, { passive: true });
   }
 
@@ -3073,6 +3180,7 @@ export class MonorailEngine {
     el.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerCancel);
     el.removeEventListener('wheel', this.onWheel);
 
     this.orbitControls.dispose();

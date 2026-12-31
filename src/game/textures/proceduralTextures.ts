@@ -711,18 +711,191 @@ export function createCockpitDashboardTexture(): {
   return { canvas, ctx, texture };
 }
 
+export interface CockpitDashboardState {
+  speedKmh: number;
+  speedLimitKmh: number;
+  throttle: number;
+  brake: number;
+  airPressureBar: number;
+  progress01: number;
+  direction: 1 | -1;
+  doorState: 'closed' | 'opening' | 'open' | 'closing';
+  headlightsOn: boolean;
+  wipersOn: boolean;
+  emergencyBrake: boolean;
+  lineCode: string;
+  lineHex: string;
+  nextStation: string;
+  nextStationBangla: string;
+  stations: { name: string; t: number }[];
+  mapRoads: { kind: number; points: [number, number][] }[];
+  mapBuildings: [number, number][][];
+  mapRoute: [number, number][];
+  mapCenter: [number, number];
+  mapHeading: [number, number];
+}
+
+function drawCockpitStreetMap(
+  ctx: CanvasRenderingContext2D,
+  state: CockpitDashboardState
+): void {
+  const bounds = { x: 364, y: 116, width: 296, height: 118 };
+  const centerX = bounds.x + bounds.width / 2;
+  const centerY = bounds.y + bounds.height / 2;
+  const scale = bounds.width / 450;
+  const toCanvas = (x: number, y: number): [number, number] => [
+    centerX + (x - state.mapCenter[0]) * scale,
+    centerY + (y - state.mapCenter[1]) * scale,
+  ];
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(bounds.x, bounds.y, bounds.width, bounds.height, 6);
+  ctx.clip();
+  ctx.fillStyle = '#13242a';
+  ctx.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
+
+  for (const footprint of state.mapBuildings) {
+    if (footprint.length < 3) continue;
+    ctx.beginPath();
+    const [firstX, firstY] = toCanvas(footprint[0][0], footprint[0][1]);
+    ctx.moveTo(firstX, firstY);
+    for (let index = 1; index < footprint.length; index += 1) {
+      const [x, y] = toCanvas(footprint[index][0], footprint[index][1]);
+      ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#263a40';
+    ctx.fill();
+    ctx.strokeStyle = '#40565c';
+    ctx.lineWidth = 0.65;
+    ctx.stroke();
+  }
+
+  for (const road of state.mapRoads) {
+    if (road.points.length < 2) continue;
+    ctx.beginPath();
+    const [firstX, firstY] = toCanvas(road.points[0][0], road.points[0][1]);
+    ctx.moveTo(firstX, firstY);
+    for (let index = 1; index < road.points.length; index += 1) {
+      const [x, y] = toCanvas(road.points[index][0], road.points[index][1]);
+      ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = road.kind <= 4 ? '#8b9da1' : road.kind <= 14 ? '#61777d' : '#455b61';
+    ctx.lineWidth = road.kind <= 4 ? 2.8 : road.kind <= 14 ? 1.7 : 0.9;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+
+  const longitudeScale = 111_320 * Math.cos((22.35 * Math.PI) / 180);
+  const routePoints = state.mapRoute.map(([longitude, latitude]) => [
+    (longitude - 91.8) * longitudeScale,
+    -(latitude - 22.35) * 111_320,
+  ] as [number, number]);
+  if (routePoints.length > 1) {
+    ctx.beginPath();
+    const [firstX, firstY] = toCanvas(routePoints[0][0], routePoints[0][1]);
+    ctx.moveTo(firstX, firstY);
+    for (let index = 1; index < routePoints.length; index += 1) {
+      const [x, y] = toCanvas(routePoints[index][0], routePoints[index][1]);
+      ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#071115';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    ctx.strokeStyle = state.lineHex;
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+
+    for (const station of state.stations) {
+      const routeIndex = Math.min(
+        routePoints.length - 1,
+        Math.round(Math.max(0, Math.min(1, station.t)) * (routePoints.length - 1))
+      );
+      const [stationX, stationY] = toCanvas(
+        routePoints[routeIndex][0],
+        routePoints[routeIndex][1]
+      );
+      if (
+        stationX < bounds.x ||
+        stationX > bounds.x + bounds.width ||
+        stationY < bounds.y ||
+        stationY > bounds.y + bounds.height
+      ) continue;
+      ctx.beginPath();
+      ctx.arc(stationX, stationY, 2.3, 0, Math.PI * 2);
+      ctx.fillStyle = '#d9f2ef';
+      ctx.fill();
+    }
+  }
+
+  ctx.beginPath();
+  ctx.arc(centerX, centerY, 9, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 224, 102, 0.34)';
+  ctx.fill();
+  ctx.save();
+  ctx.translate(centerX, centerY);
+  ctx.rotate(Math.atan2(state.mapHeading[1], state.mapHeading[0]));
+  ctx.beginPath();
+  ctx.moveTo(10, 0);
+  ctx.lineTo(-5, -5.5);
+  ctx.lineTo(-2.5, 0);
+  ctx.lineTo(-5, 5.5);
+  ctx.closePath();
+  ctx.fillStyle = '#ffe16b';
+  ctx.strokeStyle = '#182328';
+  ctx.lineWidth = 1.5;
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.fillStyle = '#e4eff0';
+  ctx.font = '700 9px JetBrains Mono, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('N', bounds.x + bounds.width - 12, bounds.y + 10);
+  ctx.beginPath();
+  ctx.moveTo(bounds.x + bounds.width - 12, bounds.y + 21);
+  ctx.lineTo(bounds.x + bounds.width - 12, bounds.y + 14);
+  ctx.lineTo(bounds.x + bounds.width - 15, bounds.y + 18);
+  ctx.moveTo(bounds.x + bounds.width - 12, bounds.y + 14);
+  ctx.lineTo(bounds.x + bounds.width - 9, bounds.y + 18);
+  ctx.strokeStyle = '#e4eff0';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.roundRect(bounds.x, bounds.y, bounds.width, bounds.height, 6);
+  ctx.strokeStyle = '#45616a';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+}
+
 export function drawCockpitDashboard(
   ctx: CanvasRenderingContext2D,
-  speedKmh: number,
-  speedLimitKmh: number,
-  throttle: number,
-  brake: number,
-  progress01: number,
-  doorOpen: boolean,
-  lineHex: string,
-  nextStation: string,
-  stations: { name: string; t: number }[] = []
+  state: CockpitDashboardState
 ): void {
+  const {
+    speedKmh,
+    speedLimitKmh,
+    throttle,
+    brake,
+    airPressureBar,
+    progress01,
+    doorState,
+    headlightsOn,
+    wipersOn,
+    emergencyBrake,
+    lineCode,
+    lineHex,
+    nextStation,
+    nextStationBangla,
+  } = state;
+  const doorOpen = doorState === 'open' || doorState === 'opening';
   const W = 1024;
   const H = 300;
   ctx.fillStyle = '#091116';
@@ -797,6 +970,19 @@ export function drawCockpitDashboard(
     ctx.stroke();
   }
 
+  for (let s = 0; s <= 100; s += 20) {
+    const a = startA + (s / maxDial) * sweepA;
+    ctx.fillStyle = '#d5e5e9';
+    ctx.font = '600 11px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      String(s),
+      cx + Math.cos(a) * (radius - 34),
+      cy + Math.sin(a) * (radius - 34)
+    );
+  }
+
   // Needle
   const needleA = startA + ratio * sweepA;
   ctx.strokeStyle = '#ff6b57';
@@ -829,17 +1015,25 @@ export function drawCockpitDashboard(
   ctx.fillText('PWR', 285, 224);
 
   // Door status indicator bar
-  ctx.fillStyle = doorOpen ? '#0E7C7B' : '#1f323b';
+  const doorLabel =
+    doorState === 'open'
+      ? 'DOORS OPEN · PSD SYNCED'
+      : doorState === 'opening'
+        ? 'DOORS OPENING'
+        : doorState === 'closing'
+          ? 'DOORS CLOSING'
+          : 'DOORS LOCKED · READY';
+  ctx.fillStyle = doorOpen ? '#0E7C7B' : doorState === 'closing' ? '#7b5721' : '#1f323b';
   ctx.fillRect(32, 240, 282, 32);
-  ctx.fillStyle = doorOpen ? '#ffffff' : '#96b3be';
+  ctx.fillStyle = doorOpen || doorState === 'closing' ? '#ffffff' : '#96b3be';
   ctx.font = '700 14px Outfit, sans-serif';
-  ctx.fillText(doorOpen ? 'DOORS OPEN · PSD SYNCED' : 'DOORS LOCKED · READY', 173, 261);
+  ctx.fillText(doorLabel, 173, 261);
 
-  // ===== CENTER MONITOR: Live Schematic Chattogram Route Map =====
+  // ===== CENTER MONITOR: Live local OSM street map =====
   ctx.textAlign = 'left';
   ctx.fillStyle = '#7ec9d1';
   ctx.font = '700 13px Outfit, sans-serif';
-  ctx.fillText('LIVE ROUTE MAP', 366, 35);
+  ctx.fillText(`${lineCode} · OSM STREET MAP`, 366, 35);
 
   ctx.fillStyle = lineHex;
   ctx.fillRect(366, 54, 292, 34);
@@ -847,74 +1041,16 @@ export function drawCockpitDashboard(
   ctx.font = '700 15px Outfit, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(`NEXT: ${nextStation.toUpperCase().slice(0, 18)}`, 512, 76);
+  ctx.fillStyle = '#c5e3e4';
+  ctx.font = '600 13px sans-serif';
+  ctx.fillText(nextStationBangla, 512, 105);
 
-  // Schematic route line with plotted stations and train dot
-  const lineStartX = 392;
-  const lineEndX = 632;
-  const lineY = 160;
-  ctx.strokeStyle = '#24414f';
-  ctx.lineWidth = 8;
-  ctx.beginPath();
-  ctx.moveTo(lineStartX, lineY);
-  ctx.lineTo(lineEndX, lineY);
-  ctx.stroke();
-
-  const progX = lineStartX + (lineEndX - lineStartX) * Math.min(1, Math.max(0, progress01));
-  ctx.strokeStyle = lineHex;
-  ctx.lineWidth = 8;
-  ctx.beginPath();
-  ctx.moveTo(lineStartX, lineY);
-  ctx.lineTo(progX, lineY);
-  ctx.stroke();
-
-  const plotStations =
-    stations.length > 0
-      ? stations
-      : [
-          { name: 'Origin', t: 0 },
-          { name: nextStation, t: 0.5 },
-          { name: 'Term.', t: 1 },
-        ];
-
-  plotStations.forEach((st, idx) => {
-    const sx = lineStartX + (lineEndX - lineStartX) * Math.min(1, Math.max(0, st.t));
-    const passed = progress01 >= st.t - 0.01;
-    ctx.beginPath();
-    ctx.arc(sx, lineY, idx === 0 || idx === plotStations.length - 1 ? 9 : 6, 0, Math.PI * 2);
-    ctx.fillStyle = passed ? '#34e3b8' : '#d5e4e8';
-    ctx.fill();
-    ctx.strokeStyle = '#091116';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Alternate station labels above/below line to keep crisp readability
-    ctx.fillStyle = '#c8dde4';
-    ctx.font = '600 10px Outfit, sans-serif';
-    ctx.textAlign = 'center';
-    const labelY = idx % 2 === 0 ? lineY - 22 : lineY + 26;
-    const shortLabel = st.name
-      .replace('Shah Amanat Airport', 'Airport')
-      .replace('Bashiruzzaman Sq.', 'Bashir. Sq.')
-      .replace('Firingi Bazar', 'Firingi')
-      .replace('Lalkhan Bazar', 'Lalkhan')
-      .slice(0, 12);
-    ctx.fillText(shortLabel, sx, labelY);
-  });
-
-  // Glowing train progress chevron dot
-  ctx.beginPath();
-  ctx.arc(progX, lineY, 12, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255, 224, 102, 0.35)';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(progX, lineY, 6, 0, Math.PI * 2);
-  ctx.fillStyle = '#fde047';
-  ctx.fill();
+  drawCockpitStreetMap(ctx, state);
 
   ctx.fillStyle = '#9bb7c0';
-  ctx.font = '700 16px JetBrains Mono, monospace';
+  ctx.font = '700 12px JetBrains Mono, monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(`${Math.round(progress01 * 100)}% CORRIDOR COMPLETE`, 512, 248);
+  ctx.fillText(`LIVE TRAIN · ${Math.round(progress01 * 100)}% CORRIDOR`, 512, 254);
 
   // ===== RIGHT MONITOR: Brake/Traction Telemetry + Signal & Speed Limit =====
   ctx.textAlign = 'left';
@@ -939,18 +1075,75 @@ export function drawCockpitDashboard(
   ctx.fillStyle = '#f59e0b';
   ctx.fillRect(710, 152, Math.round(174 * brake), 22);
 
-  // Circular speed-limit sign on right
+  // Analog brake-pipe pressure gauge (the needle follows the live brake state).
+  const airCx = 942;
+  const airCy = 133;
+  const airRadius = 38;
+  const airStart = Math.PI * 0.75;
+  const airSweep = Math.PI * 1.5;
   ctx.beginPath();
-  ctx.arc(942, 128, 42, 0, Math.PI * 2);
-  ctx.fillStyle = '#f4f7f8';
+  ctx.arc(airCx, airCy, airRadius, 0, Math.PI * 2);
+  ctx.fillStyle = '#d9e3e5';
   ctx.fill();
-  ctx.lineWidth = 8;
-  ctx.strokeStyle = '#c63a3a';
+  ctx.strokeStyle = '#53666b';
+  ctx.lineWidth = 4;
   ctx.stroke();
-  ctx.fillStyle = '#111b21';
-  ctx.font = '700 30px JetBrains Mono, monospace';
+  ctx.fillStyle = '#35474d';
+  ctx.font = '700 10px Outfit, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(String(speedLimitKmh), 942, 138);
+  ctx.textBaseline = 'middle';
+  ctx.fillText('AIR', airCx, airCy - 17);
+  for (let mark = 0; mark <= 8; mark += 2) {
+    const angle = airStart + (mark / 8) * airSweep;
+    const inner = airRadius - 10;
+    ctx.strokeStyle = '#26383d';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(airCx + Math.cos(angle) * inner, airCy + Math.sin(angle) * inner);
+    ctx.lineTo(airCx + Math.cos(angle) * (airRadius - 4), airCy + Math.sin(angle) * (airRadius - 4));
+    ctx.stroke();
+    ctx.fillStyle = '#293b40';
+    ctx.font = '600 8px JetBrains Mono, monospace';
+    ctx.fillText(String(mark), airCx + Math.cos(angle) * (airRadius - 18), airCy + Math.sin(angle) * (airRadius - 18));
+  }
+  const airRatio = Math.min(1, Math.max(0, airPressureBar / 8));
+  const airNeedle = airStart + airRatio * airSweep;
+  ctx.strokeStyle = airPressureBar < 2 ? '#d4473f' : '#d44539';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(airCx, airCy);
+  ctx.lineTo(
+    airCx + Math.cos(airNeedle) * (airRadius - 13),
+    airCy + Math.sin(airNeedle) * (airRadius - 13)
+  );
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(airCx, airCy, 3.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#303c40';
+  ctx.fill();
+  ctx.fillStyle = '#26383d';
+  ctx.font = '700 8px Outfit, sans-serif';
+  ctx.fillText(`${airPressureBar.toFixed(1)} BAR`, airCx, airCy + 27);
+
+  // Live status lamps: door interlock, headlights, wiper, emergency brake.
+  const doorLamp = doorOpen ? '#38d9ba' : doorState === 'closing' ? '#f6b94b' : '#687981';
+  const lamps = [
+    { x: 720, label: 'DOORS', color: doorLamp },
+    { x: 790, label: 'LIGHT', color: headlightsOn ? '#ffe08a' : '#526168' },
+    { x: 860, label: 'WIPER', color: wipersOn ? '#63dce8' : '#526168' },
+    { x: 930, label: 'E-BRK', color: emergencyBrake ? '#ff514b' : '#526168' },
+  ];
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 8px Outfit, sans-serif';
+  for (const lamp of lamps) {
+    ctx.beginPath();
+    ctx.arc(lamp.x, 194, 5, 0, Math.PI * 2);
+    ctx.fillStyle = lamp.color;
+    ctx.fill();
+    ctx.fillStyle = '#c1d0d4';
+    ctx.textAlign = 'left';
+    ctx.fillText(lamp.label, lamp.x + 8, 194);
+  }
 
   // Live signal aspect lamp bar
   const sigColor = overspeed ? '#ef4444' : speedKmh > speedLimitKmh - 5 ? '#f59e0b' : '#22c55e';

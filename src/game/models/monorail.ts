@@ -6,6 +6,8 @@ import {
   createCockpitDashboardTexture,
   createDestinationSignTexture,
   createMonorailNoseTexture,
+  drawCockpitDashboard,
+  type CockpitDashboardState,
 } from '../textures/proceduralTextures';
 
 export const CAR_LENGTH = 12.2;
@@ -19,6 +21,123 @@ export const SEAT_CENTER_X = CAR_WIDTH / 2 - 0.45; // 1.075m
 export const SEAT_INNER_X = SEAT_CENTER_X - 0.28; // 0.795m (inner edge of 0.56m wide bench)
 export const SEAT_TOP_Y = 1.31; // bench cushion center 1.24 + half height 0.07
 export const AISLE_HALF_WIDTH = 0.78; // clear walking floor strictly |x| < 0.78m
+
+function createCurvedPanelGeometry(
+  width: number,
+  height: number,
+  edgeBow: number,
+  segments = 10
+): THREE.BufferGeometry {
+  const geometry = new THREE.PlaneGeometry(width, height, segments, 1);
+  const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
+  for (let index = 0; index < positions.count; index += 1) {
+    const x = positions.getX(index);
+    positions.setZ(index, edgeBow * (x / (width / 2)) ** 2);
+  }
+  positions.needsUpdate = true;
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function createRoundedRectPath(width: number, height: number, radius: number): THREE.Shape {
+  const halfWidth = width / 2;
+  const halfHeight = height / 2;
+  const corner = Math.min(radius, halfWidth, halfHeight);
+  const path = new THREE.Shape();
+  path.moveTo(-halfWidth + corner, -halfHeight);
+  path.lineTo(halfWidth - corner, -halfHeight);
+  path.quadraticCurveTo(halfWidth, -halfHeight, halfWidth, -halfHeight + corner);
+  path.lineTo(halfWidth, halfHeight - corner);
+  path.quadraticCurveTo(halfWidth, halfHeight, halfWidth - corner, halfHeight);
+  path.lineTo(-halfWidth + corner, halfHeight);
+  path.quadraticCurveTo(-halfWidth, halfHeight, -halfWidth, halfHeight - corner);
+  path.lineTo(-halfWidth, -halfHeight + corner);
+  path.quadraticCurveTo(-halfWidth, -halfHeight, -halfWidth + corner, -halfHeight);
+  return path;
+}
+
+function createRoundedPanelGeometry(
+  width: number,
+  height: number,
+  radius: number,
+  bow = 0
+): THREE.BufferGeometry {
+  const geometry = new THREE.ShapeGeometry(createRoundedRectPath(width, height, radius), 12);
+  if (bow === 0) return geometry;
+  const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
+  for (let index = 0; index < positions.count; index += 1) {
+    const x = positions.getX(index);
+    positions.setZ(index, bow * (x / (width / 2)) ** 2);
+  }
+  positions.needsUpdate = true;
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function createWindshieldSealGeometry(): THREE.BufferGeometry {
+  const outer = createRoundedRectPath(2.68, 2.08, 0.2);
+  outer.holes.push(createRoundedRectPath(2.43, 1.84, 0.15));
+  return new THREE.ShapeGeometry(outer, 12);
+}
+
+function createSlantedSideWindowGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  const positions = new Float32Array([
+    side * 1.245, 0.02, -1.48,
+    side * 1.245, 0.02, 0.72,
+    side * 1.12, 1.22, 0.72,
+    side * 1.12, 1.22, -1.48,
+  ]);
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setIndex([0, 1, 2, 0, 2, 3]);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function createCockpitDisplayGeometry(): THREE.BufferGeometry {
+  const sections = [
+    { centerX: -0.77, width: 0.72, u0: 16 / 1024, u1: 332 / 1024, yaw: -0.22 },
+    { centerX: 0, width: 0.76, u0: 354 / 1024, u1: 670 / 1024, yaw: 0 },
+    { centerX: 0.77, width: 0.72, u0: 692 / 1024, u1: 1008 / 1024, yaw: 0.22 },
+  ];
+  const height = 0.5;
+  const topV = 1 - 16 / 300;
+  const bottomV = 1 - 284 / 300;
+  const vertices: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (const section of sections) {
+    const cosYaw = Math.cos(section.yaw);
+    const sinYaw = Math.sin(section.yaw);
+    const left = -section.width / 2;
+    const right = section.width / 2;
+    const top = height / 2;
+    const bottom = -height / 2;
+    const base = vertices.length / 3;
+    for (const [localX, localY, u, v] of [
+      [left, top, section.u0, topV],
+      [right, top, section.u1, topV],
+      [left, bottom, section.u0, bottomV],
+      [right, bottom, section.u1, bottomV],
+    ]) {
+      vertices.push(
+        section.centerX + localX * cosYaw,
+        localY,
+        -localX * sinYaw
+      );
+      uvs.push(u, v);
+    }
+    indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
 
 export interface DoorPairRef {
   left: THREE.Group;
@@ -38,9 +157,11 @@ export interface MonorailRig {
   cockpitGroup: THREE.Group;
   car0OuterGroup: THREE.Group;
   cockpitLever: THREE.Group;
+  cockpitMapScreen: THREE.Mesh;
   cockpitDashCanvas: HTMLCanvasElement;
   cockpitDashCtx: CanvasRenderingContext2D;
   cockpitDashTexture: THREE.CanvasTexture;
+  updateCockpit: (state: CockpitDashboardState) => void;
   bodyMaterials: THREE.MeshPhysicalMaterial[];
   primaryMaterials: THREE.MeshStandardMaterial[];
   accentMaterials: THREE.MeshStandardMaterial[];
@@ -537,7 +658,7 @@ export function buildMonorailRig(
     g.add(extWiper);
 
     // Sleek slim slanted LED headlight blades (front) or crimson taillight blades (rear), strictly flush to cheek tangent
-    for (const side of [-1, 1]) {
+    for (const side of [-1, 1] as const) {
       const sLamp = side * 0.42;
       const tLamp = 0.35;
       const [lx, ly, lz] = sampleMonorailNosePoint(hw, 0.68, 3.74, noseLen, isFront, sLamp, tLamp);
@@ -904,9 +1025,15 @@ export function buildMonorailRig(
     metalness: 0.42,
     envMapIntensity: 0.22,
   });
-  const bulkheadWindowBackMat = new THREE.MeshBasicMaterial({
-    color: 0x10181d,
-    side: THREE.FrontSide,
+  const cockpitGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xaec5cb,
+    roughness: 0.12,
+    metalness: 0.02,
+    transparent: true,
+    opacity: 0.045,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    envMapIntensity: 0.08,
   });
   disposables.push(
     dashMat,
@@ -915,16 +1042,22 @@ export function buildMonorailRig(
     bulkheadDoorMat,
     bulkheadTrimMat,
     bulkheadHandleMat,
-    bulkheadWindowBackMat
+    cockpitGlassMat
   );
 
-  // Subtle curved lower windshield sill (the sharp interactive 3-panel recessed console anchors cleanly over the bottom edge!)
-  const dashMain = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.22, 0.46), dashMat);
-  dashMain.position.set(0, -0.58, -1.06);
+  const dashOffsetX = 0;
+  const dashMain = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.3, 0.58), dashMat);
+  dashMain.position.set(dashOffsetX, -0.73, -1.47);
   cockpitGroup.add(dashMain);
 
-  const dashLip = new THREE.Mesh(new THREE.BoxGeometry(2.46, 0.024, 0.06), bulkheadTrimMat);
-  dashLip.position.set(0, -0.46, -0.84);
+  const consoleFasciaGeo = createCurvedPanelGeometry(2.48, 0.3, 0.12, 12);
+  const consoleFascia = new THREE.Mesh(consoleFasciaGeo, dashMat);
+  consoleFascia.position.set(0, -0.73, -1.17);
+  cockpitGroup.add(consoleFascia);
+  disposables.push(consoleFasciaGeo);
+
+  const dashLip = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.035, 0.07), bulkheadTrimMat);
+  dashLip.position.set(dashOffsetX, -0.55, -1.28);
   cockpitGroup.add(dashLip);
 
   // Dynamic canvas texture kept alive for compatibility (hidden cleanly behind HUD console sill)
@@ -941,115 +1074,299 @@ export function buildMonorailRig(
     : createCockpitDashboardTexture();
   disposables.push(cockpitDashTexture);
 
-  // Hidden/stubbed 3D lever ref kept aligned with input so rig interface remains clean
+  const screenPanels = [
+    { centerX: -0.77, width: 0.77, yaw: -0.22 },
+    { centerX: 0, width: 0.81, yaw: 0 },
+    { centerX: 0.77, width: 0.77, yaw: 0.22 },
+  ];
+  for (const panel of screenPanels) {
+    const frame = new THREE.Mesh(
+      new THREE.BoxGeometry(panel.width, 0.57, 0.075),
+      bulkheadTrimMat
+    );
+    frame.position.set(panel.centerX, -0.31, -1.62);
+    frame.rotation.set(-0.1, panel.yaw, 0);
+    cockpitGroup.add(frame);
+  }
+  const dashScreenMat = new THREE.MeshBasicMaterial({
+    map: cockpitDashTexture,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  const dashScreen = new THREE.Mesh(createCockpitDisplayGeometry(), dashScreenMat);
+  dashScreen.position.set(0, -0.31, -1.56);
+  dashScreen.rotation.x = -0.1;
+  cockpitGroup.add(dashScreen);
+  disposables.push(dashScreenMat, dashScreen.geometry);
+
+  // Physical master controller with a pivot so the handle follows throttle and brake.
   const cockpitLever = new THREE.Group();
-  cockpitLever.visible = false;
   cockpitLever.userData.dynamic = true;
+  cockpitLever.position.set(0.78, -0.34, -0.84);
+  const leverBase = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.085, 0.06, 12), bulkheadHandleMat);
+  leverBase.position.y = -0.025;
+  cockpitLever.add(leverBase);
+  const leverShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.026, 0.25, 8), bulkheadHandleMat);
+  leverShaft.position.y = 0.125;
+  cockpitLever.add(leverShaft);
+  const leverGrip = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.035, 0.045), accentMat);
+  leverGrip.position.y = 0.26;
+  cockpitLever.add(leverGrip);
+  const leverTop = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.03, 8), accentMat);
+  leverTop.position.set(0, 0.29, 0);
+  cockpitLever.add(leverTop);
   cockpitGroup.add(cockpitLever);
 
-  // Swept windshield A-pillars framing the wide panoramic Chattogram skyline view INSIDE frustum
-  for (const side of [-1, 1]) {
-    const aPillar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.32, 0.14), pillarMat);
-    aPillar.position.set(side * 0.91, 0.18, -1.18);
-    aPillar.rotation.z = side * 0.28;
-    aPillar.rotation.x = 0.16;
-    cockpitGroup.add(aPillar);
-
-    const rubberTrim = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.32, 0.06), bulkheadTrimMat);
-    rubberTrim.position.set(side * 0.85, 0.18, -1.17);
-    rubberTrim.rotation.z = side * 0.28;
-    rubberTrim.rotation.x = 0.16;
-    cockpitGroup.add(rubberTrim);
+  const buttonBaseGeo = new THREE.CylinderGeometry(0.045, 0.06, 0.04, 10);
+  const buttonCapGeo = new THREE.CylinderGeometry(0.035, 0.038, 0.032, 10);
+  const switchButtonMat = new THREE.MeshStandardMaterial({
+    color: 0x34505a,
+    roughness: 0.32,
+    metalness: 0.46,
+  });
+  disposables.push(buttonBaseGeo, buttonCapGeo, switchButtonMat);
+  const buttonXs = [-0.67, -0.43, -0.19, 0.05];
+  const indicatorGeo = new THREE.SphereGeometry(0.02, 8, 6);
+  const indicatorMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const cockpitIndicatorLights = new THREE.InstancedMesh(
+    indicatorGeo,
+    indicatorMat,
+    buttonXs.length
+  );
+  const indicatorTransform = new THREE.Object3D();
+  buttonXs.forEach((x, index) => {
+    indicatorTransform.position.set(x + dashOffsetX, -0.23, -0.86);
+    indicatorTransform.updateMatrix();
+    cockpitIndicatorLights.setMatrixAt(index, indicatorTransform.matrix);
+    cockpitIndicatorLights.setColorAt(index, new THREE.Color(0x526168));
+  });
+  cockpitIndicatorLights.instanceMatrix.needsUpdate = true;
+  cockpitIndicatorLights.userData.dynamic = true;
+  cockpitGroup.add(cockpitIndicatorLights);
+  disposables.push(indicatorGeo, indicatorMat);
+  for (const x of buttonXs) {
+    const base = new THREE.Mesh(buttonBaseGeo, bulkheadTrimMat);
+    base.position.set(x + dashOffsetX, -0.32, -0.86);
+    cockpitGroup.add(base);
+    const cap = new THREE.Mesh(buttonCapGeo, switchButtonMat);
+    cap.position.set(x + dashOffsetX, -0.275, -0.86);
+    cockpitGroup.add(cap);
   }
 
-  const roofBar = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 0.42), bulkheadTrimMat);
-  roofBar.position.set(0, 0.61, -1.12);
-  cockpitGroup.add(roofBar);
-
-  // Solid matte enclosed side walls, floor & ceiling joining A-pillars to rear bulkhead (NO hollow gaps!)
-  for (const side of [-1, 1]) {
-    const cabWall = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 1.95), bulkheadMat);
-    cabWall.position.set(side * 1.18, 0.0, -0.1);
-    cabWall.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
-    cockpitGroup.add(cabWall);
+  // Small radio set, tactile control knobs, and speaker grille.
+  const radioBody = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.2, 0.2), dashMat);
+  radioBody.position.set(1.12, 0.2, -0.34);
+  cockpitGroup.add(radioBody);
+  const radioCanvas = document.createElement('canvas');
+  radioCanvas.width = 128;
+  radioCanvas.height = 64;
+  const radioCtx = radioCanvas.getContext('2d')!;
+  radioCtx.fillStyle = '#102328';
+  radioCtx.fillRect(0, 0, 128, 64);
+  radioCtx.fillStyle = '#69e0c7';
+  radioCtx.font = 'bold 26px monospace';
+  radioCtx.textAlign = 'center';
+  radioCtx.textBaseline = 'middle';
+  radioCtx.fillText('CH 07', 64, 30);
+  radioCtx.fillStyle = '#8db7a8';
+  radioCtx.fillRect(15, 49, 98, 3);
+  const radioTexture = new THREE.CanvasTexture(radioCanvas);
+  radioTexture.colorSpace = THREE.SRGBColorSpace;
+  const radioScreenMat = new THREE.MeshBasicMaterial({ map: radioTexture, toneMapped: false });
+  const radioScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.075), radioScreenMat);
+  radioScreen.position.set(1.025, 0.2, -0.34);
+  radioScreen.rotation.y = -Math.PI / 2;
+  cockpitGroup.add(radioScreen);
+  disposables.push(radioTexture, radioScreenMat);
+  for (let i = 0; i < 4; i++) {
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.08, 0.01), bulkheadHandleMat);
+    grille.position.set(1.015, 0.13 + i * 0.022, -0.47);
+    cockpitGroup.add(grille);
   }
-  const cabCeiling = new THREE.Mesh(new THREE.PlaneGeometry(2.45, 2.5), bulkheadMat);
-  cabCeiling.position.set(0, 0.72, -0.1);
-  cabCeiling.rotation.x = Math.PI / 2;
-  cockpitGroup.add(cabCeiling);
+  for (const y of [0.27, 0.32]) {
+    const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.03, 8), bulkheadHandleMat);
+    knob.rotation.z = Math.PI / 2;
+    knob.position.set(1.0, y, -0.21);
+    cockpitGroup.add(knob);
+  }
 
-  const cabFloor = new THREE.Mesh(new THREE.PlaneGeometry(2.45, 2.5), bulkheadTrimMat);
-  cabFloor.position.set(0, -0.92, -0.1);
-  cabFloor.rotation.x = -Math.PI / 2;
+  const radioHandset = new THREE.Group();
+  radioHandset.position.set(1.015, 0.2, -0.05);
+  radioHandset.rotation.z = -0.08;
+  const handsetGrip = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.025, 0.16, 3, 6),
+    bulkheadHandleMat
+  );
+  radioHandset.add(handsetGrip);
+  for (const y of [-0.095, 0.095]) {
+    const handsetCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.032, 0.035, 8),
+      bulkheadTrimMat
+    );
+    handsetCap.rotation.z = Math.PI / 2;
+    handsetCap.position.y = y;
+    radioHandset.add(handsetCap);
+  }
+  cockpitGroup.add(radioHandset);
+
+  const rightButtonPanel = new THREE.Mesh(
+    new THREE.BoxGeometry(0.075, 0.42, 0.62),
+    bulkheadTrimMat
+  );
+  rightButtonPanel.position.set(1.12, -0.48, -0.82);
+  cockpitGroup.add(rightButtonPanel);
+  for (const y of [-0.35, -0.53]) {
+    for (const z of [-1.02, -0.82, -0.62]) {
+      const button = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.035, 0.035, 0.045, 8),
+        switchButtonMat
+      );
+      button.rotation.z = Math.PI / 2;
+      button.position.set(1.055, y, z);
+      cockpitGroup.add(button);
+    }
+  }
+
+  // A compact upholstered driver's seat sits behind the camera, visible when looking back.
+  const seatCushion = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.16, 0.58), seatMat);
+  seatCushion.position.set(0, -0.72, 0.66);
+  cockpitGroup.add(seatCushion);
+  const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.14), seatMat);
+  seatBack.position.set(0, -0.34, 0.92);
+  seatBack.rotation.x = -0.08;
+  cockpitGroup.add(seatBack);
+  const seatPedestal = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.09, 0.14, 0.36, 10),
+    bulkheadHandleMat
+  );
+  seatPedestal.position.set(0, -0.73, 0.71);
+  cockpitGroup.add(seatPedestal);
+
+  // Solid enclosure: structural roof, floor, lower walls, front sill, and rear bulkhead.
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(2.82, 0.16, 3.42), bulkheadMat);
+  roof.position.set(0, 1.43, -0.18);
+  cockpitGroup.add(roof);
+  const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(2.82, 0.14, 3.42), bulkheadTrimMat);
+  cabFloor.position.set(0, -0.98, -0.18);
   cockpitGroup.add(cabFloor);
+  for (const side of [-1, 1] as const) {
+    const lowerWall = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.96, 3.42),
+      bulkheadMat
+    );
+    lowerWall.position.set(side * 1.31, -0.48, -0.18);
+    cockpitGroup.add(lowerWall);
+    const sideWindow = new THREE.Mesh(createSlantedSideWindowGeometry(side), cockpitGlassMat);
+    cockpitGroup.add(sideWindow);
+    disposables.push(sideWindow.geometry);
 
-  // ===== SOLID OPAQUE REAR COCKPIT BULKHEAD PARTITION WALL (faces forward toward driver, zero reflection/mirror!) =====
-  const rearZ = 1.04;
-  const rearWall = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 2.0), bulkheadMat);
-  rearWall.position.set(0, -0.1, rearZ);
-  rearWall.rotation.y = Math.PI; // FrontSide faces -Z (straight toward the Captain!)
+    const frontPillar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.15, 1.98, 0.17),
+      pillarMat
+    );
+    frontPillar.position.set(side * 1.2, 0.36, -1.48);
+    frontPillar.rotation.z = side * 0.07;
+    cockpitGroup.add(frontPillar);
+    const sideRearPillar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 1.35, 0.16),
+      pillarMat
+    );
+    sideRearPillar.position.set(side * 1.2, 0.65, 0.78);
+    cockpitGroup.add(sideRearPillar);
+    const sideTopRail = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.14, 2.05),
+      bulkheadTrimMat
+    );
+    sideTopRail.position.set(side * 1.19, 1.29, -0.2);
+    cockpitGroup.add(sideTopRail);
+    const consoleWing = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.34, 0.64),
+      dashMat
+    );
+    consoleWing.position.set(side * 1.16, -0.72, -1.32);
+    cockpitGroup.add(consoleWing);
+  }
+
+  const frontSill = new THREE.Mesh(
+    new THREE.BoxGeometry(2.68, 0.38, 0.18),
+    bulkheadMat
+  );
+  frontSill.position.set(0, -0.73, -1.84);
+  cockpitGroup.add(frontSill);
+  const windshieldSeal = new THREE.Mesh(createWindshieldSealGeometry(), bulkheadTrimMat);
+  windshieldSeal.position.set(0, 0.39, -1.63);
+  cockpitGroup.add(windshieldSeal);
+  disposables.push(windshieldSeal.geometry);
+  const frontWindowGeo = createRoundedPanelGeometry(2.43, 1.84, 0.15, 0.075);
+  const frontWindow = new THREE.Mesh(frontWindowGeo, cockpitGlassMat);
+  frontWindow.position.set(0, 0.39, -1.75);
+  cockpitGroup.add(frontWindow);
+  disposables.push(frontWindowGeo);
+
+  const roofHeader = new THREE.Mesh(
+    new THREE.BoxGeometry(2.7, 0.16, 0.2),
+    bulkheadMat
+  );
+  roofHeader.position.set(0, 1.31, -1.76);
+  cockpitGroup.add(roofHeader);
+  for (const side of [-1, 1]) {
+    const frontRubber = new THREE.Mesh(
+      new THREE.BoxGeometry(0.035, 1.88, 0.045),
+      bulkheadTrimMat
+    );
+    frontRubber.position.set(side * 1.3, 0.39, -1.63);
+    cockpitGroup.add(frontRubber);
+  }
+
+  // Full opaque rear wall and inset crew door; no rear glass or see-through seams.
+  const rearZ = 1.34;
+  const rearWall = new THREE.Mesh(new THREE.BoxGeometry(2.82, 2.42, 0.16), bulkheadMat);
+  rearWall.position.set(0, 0.2, rearZ);
   cockpitGroup.add(rearWall);
-
-  // Subtle horizontal chair-rail wainscot trim across the matte bulkhead so it reads like real transit paneling
-  const wainscot = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.04, 0.025), bulkheadTrimMat);
-  wainscot.position.set(0, -0.34, rearZ - 0.012);
-  cockpitGroup.add(wainscot);
-
-  // Gentle overhead matte cabin light so the rear bulkhead door, window & placard stay crisp (no harsh glare)
-  const cabLight = new THREE.PointLight(0xfff4e0, 1.35, 3.6, 1.4);
-  cabLight.position.set(0, 0.56, 0.18);
-  cockpitGroup.add(cabLight);
-
-  // Door recess frame trim around closed interior crew partition door
   const doorW = 0.8;
   const doorH = 1.62;
   const doorCenterY = -0.12;
-  const frameTop = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.14, 0.07, 0.06), bulkheadTrimMat);
-  frameTop.position.set(0, doorCenterY + doorH * 0.5 + 0.03, rearZ - 0.025);
+  const doorSlab = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.055), bulkheadDoorMat);
+  doorSlab.position.set(0, doorCenterY, rearZ - 0.105);
+  cockpitGroup.add(doorSlab);
+  const frameTop = new THREE.Mesh(
+    new THREE.BoxGeometry(doorW + 0.14, 0.07, 0.07),
+    bulkheadTrimMat
+  );
+  frameTop.position.set(0, doorCenterY + doorH * 0.5 + 0.035, rearZ - 0.15);
   cockpitGroup.add(frameTop);
-
   for (const side of [-1, 1]) {
-    const frameStile = new THREE.Mesh(new THREE.BoxGeometry(0.07, doorH + 0.1, 0.06), bulkheadTrimMat);
-    frameStile.position.set(side * (doorW * 0.5 + 0.035), doorCenterY, rearZ - 0.025);
+    const frameStile = new THREE.Mesh(
+      new THREE.BoxGeometry(0.07, doorH + 0.1, 0.07),
+      bulkheadTrimMat
+    );
+    frameStile.position.set(side * (doorW * 0.5 + 0.035), doorCenterY, rearZ - 0.15);
     cockpitGroup.add(frameStile);
   }
-
-  // Closed matte interior partition door slab
-  const doorSlab = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.045), bulkheadDoorMat);
-  doorSlab.position.set(0, doorCenterY, rearZ - 0.02);
-  cockpitGroup.add(doorSlab);
-
-  // Bottom scuff kickplate on crew door
-  const kickPlate = new THREE.Mesh(new THREE.BoxGeometry(doorW - 0.04, 0.24, 0.055), bulkheadTrimMat);
-  kickPlate.position.set(0, doorCenterY - doorH * 0.5 + 0.14, rearZ - 0.025);
+  const kickPlate = new THREE.Mesh(
+    new THREE.BoxGeometry(doorW - 0.04, 0.24, 0.06),
+    bulkheadTrimMat
+  );
+  kickPlate.position.set(0, doorCenterY - doorH * 0.5 + 0.14, rearZ - 0.155);
   cockpitGroup.add(kickPlate);
-
-  // Small framed non-reflective dark tinted viewing window inside door
-  const winFrame = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.44, 0.06), bulkheadTrimMat);
-  winFrame.position.set(0, 0.18, rearZ - 0.028);
-  cockpitGroup.add(winFrame);
-  const winPane = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.36), bulkheadWindowBackMat);
-  winPane.position.set(0, 0.18, rearZ - 0.06);
-  winPane.rotation.y = Math.PI;
-  cockpitGroup.add(winPane);
-
-  // Horizontal brushed door grab handle & latch lever
   const doorHandle = new THREE.Mesh(
     new THREE.CylinderGeometry(0.014, 0.014, 0.26, 10),
     bulkheadHandleMat
   );
-  doorHandle.position.set(-0.26, -0.14, rearZ - 0.07);
+  doorHandle.position.set(-0.26, -0.14, rearZ - 0.19);
   cockpitGroup.add(doorHandle);
   for (const hy of [-0.04, -0.24]) {
     const bracket = new THREE.Mesh(
       new THREE.BoxGeometry(0.024, 0.024, 0.05),
       bulkheadHandleMat
     );
-    bracket.position.set(-0.26, hy, rearZ - 0.045);
+    bracket.position.set(-0.26, hy, rearZ - 0.17);
     cockpitGroup.add(bracket);
   }
+  const cabLight = new THREE.PointLight(0xfff4e0, 1.1, 3.6, 1.4);
+  cabLight.position.set(0, 0.55, 0.18);
+  cockpitGroup.add(cabLight);
 
-  // Crew Only matte placard texture on upper right bulkhead wall
   const crewCanvas = document.createElement('canvas');
   crewCanvas.width = 256;
   crewCanvas.height = 64;
@@ -1065,22 +1382,14 @@ export function buildMonorailRig(
   crewTex.colorSpace = THREE.SRGBColorSpace;
   const crewMat = new THREE.MeshBasicMaterial({ map: crewTex, side: THREE.FrontSide });
   const crewSign = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.1), crewMat);
-  crewSign.position.set(0.66, 0.22, rearZ - 0.02);
+  crewSign.position.set(0.66, 0.22, rearZ - 0.17);
   crewSign.rotation.y = Math.PI;
   cockpitGroup.add(crewSign);
   disposables.push(crewTex, crewMat);
 
-  // Subtle ambient driver-side safety grab rail on left rear wall
-  const sideRail = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.015, 0.015, 0.65, 8),
-    bulkheadHandleMat
-  );
-  sideRail.position.set(-0.62, -0.05, rearZ - 0.06);
-  cockpitGroup.add(sideRail);
-
   // Animated Windshield Wiper (parked neatly along bottom sill)
   const wiperGroup = new THREE.Group();
-  wiperGroup.position.set(0.16, -0.42, -1.24);
+  wiperGroup.position.set(0.16, -0.42, -1.82);
   wiperGroup.userData.dynamic = true;
   const wiperArm = new THREE.Mesh(
     new THREE.BoxGeometry(0.014, 0.54, 0.014),
@@ -1136,6 +1445,34 @@ export function buildMonorailRig(
     }
   };
 
+  let lastCockpitDrawMs = Number.NEGATIVE_INFINITY;
+  const updateCockpit = (state: CockpitDashboardState) => {
+    if (isAi) return;
+    const now = performance.now();
+    if (now - lastCockpitDrawMs < 220) return;
+    lastCockpitDrawMs = now;
+    drawCockpitDashboard(cockpitDashCtx, state);
+    cockpitDashTexture.needsUpdate = true;
+    const doorLamp =
+      state.doorState === 'open' || state.doorState === 'opening'
+        ? 0x38d9ba
+        : state.doorState === 'closing'
+          ? 0xf6b94b
+          : 0x526168;
+    const lampColors = [
+      doorLamp,
+      state.headlightsOn ? 0xffe08a : 0x526168,
+      state.wipersOn ? 0x63dce8 : 0x526168,
+      state.emergencyBrake ? 0xff514b : 0x526168,
+    ];
+    lampColors.forEach((color, index) => {
+      cockpitIndicatorLights.setColorAt(index, new THREE.Color(color));
+    });
+    if (cockpitIndicatorLights.instanceColor) {
+      cockpitIndicatorLights.instanceColor.needsUpdate = true;
+    }
+  };
+
   const setCockpitView = (active: boolean) => {
     car0OuterGroup.visible = !active;
     cockpitGroup.visible = active;
@@ -1159,9 +1496,11 @@ export function buildMonorailRig(
     cockpitGroup,
     car0OuterGroup,
     cockpitLever,
+    cockpitMapScreen: dashScreen,
     cockpitDashCanvas,
     cockpitDashCtx,
     cockpitDashTexture,
+    updateCockpit,
     bodyMaterials: [bodyMat],
     primaryMaterials: [primaryMat],
     accentMaterials: [accentMat],

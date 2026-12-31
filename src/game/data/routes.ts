@@ -19,6 +19,8 @@ const mapRoute = (id: LineId): [number, number][] =>
     return position;
   });
 
+export const getOsmRoute = mapRoute;
+
 export const OSM_ROUTE_WARNINGS: string[] = OSM_ROUTES.routeWarnings ?? [];
 
 /**
