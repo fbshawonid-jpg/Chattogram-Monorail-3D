@@ -1572,6 +1572,7 @@ export class MonorailEngine {
           maxNpcDist: 85,
           maxPsdDist: 100,
           maxNpcsPerStation: 2,
+          cityDensity: 0.2,
         });
       } else if (q === 'medium') {
         this.world.setGraphicsConfig({
@@ -1580,6 +1581,7 @@ export class MonorailEngine {
           maxNpcDist: 130,
           maxPsdDist: 155,
           maxNpcsPerStation: 4,
+          cityDensity: 0.52,
         });
       } else {
         this.world.setGraphicsConfig({
@@ -1588,6 +1590,7 @@ export class MonorailEngine {
           maxNpcDist: 190,
           maxPsdDist: 210,
           maxNpcsPerStation: 6,
+          cityDensity: 1,
         });
       }
     }

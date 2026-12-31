@@ -28,7 +28,43 @@ import { computeStopReport } from './scoring';
 import { calculateFare, calculatePassengerFare, LINES, getSpeedLimitAtT } from '../data/routes';
 import { StationAlignedRouteCurve } from '../world/chattogramWorld';
 import { roundPolyline } from '../world/roundPolyline';
+import {
+  advanceTrafficDistance,
+  createRouteSectionLookup,
+  getLeftLanePosition,
+  isTrafficMoveClear,
+} from '../world/streetLife';
 import * as THREE from 'three';
+
+test('street traffic uses the left lane and wraps safely on OSM road paths', () => {
+  const center = new THREE.Vector2(0, 0);
+  const tangent = new THREE.Vector2(0, 1);
+  const forward = getLeftLanePosition(center, tangent, 8, 1);
+  const reverse = getLeftLanePosition(center, tangent, 8, -1);
+  assert.ok(forward.x > 0);
+  assert.ok(reverse.x < 0);
+  assert.ok(forward.distanceTo(reverse) >= 3);
+  assert.equal(advanceTrafficDistance(98, 5, 100), 3);
+});
+
+test('street traffic rejects moves that would overlap a vehicle ahead', () => {
+  const blocker = new THREE.Vector2(0, 0);
+  assert.equal(isTrafficMoveClear(new THREE.Vector2(8, 0), [blocker], 7), true);
+  assert.equal(isTrafficMoveClear(new THREE.Vector2(6, 0), [blocker], 7), false);
+});
+
+test('OSM traffic sections use station-aligned route progress', () => {
+  for (const line of Object.values(LINES)) {
+    const sectionAt = createRouteSectionLookup(line);
+    for (const station of line.stations) {
+      const point = new THREE.Vector2(
+        (station.mapPosition[0] - 91.8) * 111_320 * Math.cos((22.35 * Math.PI) / 180),
+        -(station.mapPosition[1] - 22.35) * 111_320
+      );
+      assert.equal(sectionAt(point), Math.floor(station.t * 10));
+    }
+  }
+});
 
 test('monorail accelerates under throttle and obeys max speed cap', () => {
   let state = createInitialPhysicsState(0);

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { LineDef } from '../systems/types';
 import { mergeColoredParts } from '../utils/mergeStatic';
+import { createStreetLife, type StreetRoad } from './streetLife';
 
 const SECTION_COUNT = 10;
 const CITY_ORIGIN_LON = 91.8;
@@ -21,6 +22,7 @@ interface PackedSection {
 
 interface CityMaterials {
   road: THREE.Material;
+  sidewalk: THREE.Material;
   water: THREE.Material;
   green: THREE.Material;
   facade: THREE.MeshStandardMaterial;
@@ -29,6 +31,8 @@ interface CityMaterials {
 
 interface SectionGroup {
   group: THREE.Group;
+  roads: StreetRoad[];
+  buildingFootprints: THREE.Vector2[][];
   treeMeshes: {
     trunks: THREE.InstancedMesh;
     crowns: THREE.InstancedMesh | null;
@@ -243,6 +247,7 @@ function addRoad(
     appendUpwardTriangle(positions, a, c, b);
     uvs.push(0, 0, 0, length / 12, 1, length / 12, 0, 0, 1, length / 12, 1, 0);
   }
+
   for (const point of points) {
     const center = new THREE.Vector3(point.x, y, point.y);
     for (let step = 0; step < 10; step += 1) {
@@ -266,7 +271,38 @@ function addRoad(
       );
     }
   }
+
 }
+
+  function addSidewalk(
+    positions: number[],
+    points: THREE.Vector2[],
+    roadWidth: number,
+    y = 0.055
+  ): void {
+    const sidewalkWidth = 1.25;
+    const edgeOffset = roadWidth * 0.5 + sidewalkWidth * 0.5 + 0.25;
+    for (let index = 1; index < points.length; index += 1) {
+      const start = points[index - 1];
+      const end = points[index];
+      const direction = end.clone().sub(start);
+      const length = direction.length();
+      if (length < 1) continue;
+      const side = new THREE.Vector2(-direction.y / length, direction.x / length);
+      for (const sign of [-1, 1]) {
+        const innerA = start.clone().addScaledVector(side, edgeOffset * sign);
+        const innerB = end.clone().addScaledVector(side, edgeOffset * sign);
+        const outerA = innerA.clone().addScaledVector(side, sidewalkWidth * 0.5 * sign);
+        const outerB = innerB.clone().addScaledVector(side, sidewalkWidth * 0.5 * sign);
+        const a = new THREE.Vector3(innerA.x, y, innerA.y);
+        const b = new THREE.Vector3(outerA.x, y, outerA.y);
+        const c = new THREE.Vector3(outerB.x, y, outerB.y);
+        const d = new THREE.Vector3(innerB.x, y, innerB.y);
+        appendUpwardTriangle(positions, a, b, c);
+        appendUpwardTriangle(positions, a, c, d);
+      }
+    }
+  }
 
 function addBuilding(
   sidePositions: number[],
@@ -498,12 +534,15 @@ function buildSection(
   const roofPositions: number[] = [];
   const roadPositions: number[] = [];
   const roadUvs: number[] = [];
+  const sidewalkPositions: number[] = [];
   const waterPositions: number[] = [];
   const waterUvs: number[] = [];
   const greenPositions: number[] = [];
   const hillPositions: number[] = [];
   const treeMeshes: SectionGroup['treeMeshes'] = [];
   const boats: SectionGroup['boats'] = [];
+  const roads: StreetRoad[] = [];
+  const buildingFootprints: THREE.Vector2[][] = [];
   let treeCount = 0;
   let buildingCount = 0;
   const palette = [
@@ -519,9 +558,16 @@ function buildSection(
       unpackPath(path).map(([longitude, latitude]) => geoToWorld(longitude, latitude))
     );
     if (category === 0 && kind === 1) {
-      if (lowQuality && (fields[0] ?? 0) >= 15) continue;
+      const roadKind = fields[0] ?? 0;
       const width = Math.max(2, (fields[1] ?? 50) / 10);
-      for (const ring of rings) addRoad(roadPositions, roadUvs, ring, width);
+      for (const ring of rings) {
+        roads.push({ points: ring, width, kind: roadKind });
+        if (lowQuality && roadKind >= 15) continue;
+        addRoad(roadPositions, roadUvs, ring, width);
+        if (roadKind >= 2 && roadKind <= 14) {
+          addSidewalk(sidewalkPositions, ring, width);
+        }
+      }
     } else if (category === 1 && kind === 0) {
       const ring = rings[0];
       if (!ring || ring.length < 4) continue;
@@ -529,6 +575,7 @@ function buildSection(
         ? ring.slice(0, -1)
         : ring;
       if (footprint.length < 3) continue;
+      buildingFootprints.push(footprint);
       const footprintCenter = footprint.reduce(
         (sum, point) => sum.add(point),
         new THREE.Vector2()
@@ -658,6 +705,7 @@ function buildSection(
   };
 
   addMesh(roadPositions, materials.road, 0, roadUvs);
+  addMesh(sidewalkPositions, materials.sidewalk);
   addMesh(waterPositions, materials.water, 0, waterUvs);
   addMesh(greenPositions, materials.green);
   addMesh(hillPositions, materials.hill);
@@ -670,7 +718,7 @@ function buildSection(
   } else {
     roofMaterial.dispose();
   }
-  return { group, treeMeshes, boats };
+  return { group, roads, buildingFootprints, treeMeshes, boats };
 }
 
 export function createOsmCityStreamer(
@@ -682,12 +730,14 @@ export function createOsmCityStreamer(
 ): {
   requestAt: (distanceM: number) => void;
   setLowQuality: (low: boolean) => void;
-  update: (dt: number) => void;
+  setDensity: (density: number) => void;
+  update: (dt: number, center: THREE.Vector3) => void;
   dispose: () => void;
 } {
   const route = routePoints ??
     line.mapRoute.map(([longitude, latitude]) => geoToWorld(longitude, latitude));
   const stations = line.stations.map(({ mapPosition }) => geoToWorld(mapPosition[0], mapPosition[1]));
+  const streetLife = createStreetLife(root, route, stations, line);
   const loaded = new Map<number, SectionGroup>();
   const pending = new Map<number, AbortController>();
   const trunkGeometry = new THREE.CylinderGeometry(0.16, 0.28, 1, 5);
@@ -706,12 +756,14 @@ export function createOsmCityStreamer(
   const boatMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 });
   let activeSection = -1;
   let lowQuality = false;
+  let density = 1;
   let disposed = false;
 
   const releaseSection = (index: number) => {
     const section = loaded.get(index);
     if (!section) return;
     root.remove(section.group);
+    streetLife.releaseSection(index);
     section.group.traverse((object) => {
       if (
         object instanceof THREE.Mesh &&
@@ -773,6 +825,7 @@ export function createOsmCityStreamer(
     loaded.set(index, section);
     pending.delete(index);
     root.add(section.group);
+    streetLife.registerSection(index, section.roads, section.buildingFootprints);
   };
 
   const requestAt = (distanceM: number) => {
@@ -829,7 +882,13 @@ export function createOsmCityStreamer(
     }
   };
 
-  const update = (dt: number) => {
+  const setDensity = (value: number) => {
+    density = Math.max(0.12, Math.min(1, value));
+    streetLife.setDensity(density);
+  };
+
+  const update = (dt: number, center: THREE.Vector3) => {
+    streetLife.update(dt, center, activeSection);
     for (const section of loaded.values()) {
       for (const boat of section.boats) {
         boat.distance = (boat.distance + boat.speed * dt) % boat.length;
@@ -845,6 +904,7 @@ export function createOsmCityStreamer(
     disposed = true;
     for (const controller of pending.values()) controller.abort();
     pending.clear();
+    streetLife.dispose();
     for (const index of loaded.keys()) releaseSection(index);
     trunkGeometry.dispose();
     crownGeometry.dispose();
@@ -857,5 +917,5 @@ export function createOsmCityStreamer(
   };
 
   requestAt(0);
-  return { requestAt, setLowQuality, update, dispose };
+  return { requestAt, setLowQuality, setDensity, update, dispose };
 }

@@ -217,14 +217,6 @@ export interface StationInstance {
   stopMarker: THREE.Mesh;
 }
 
-export interface TrafficVehicle {
-  group: THREE.Group;
-  t: number;
-  speedT: number;
-  laneOffsetX: number;
-  direction: 1 | -1;
-}
-
 export interface RiverBoat {
   group: THREE.Group;
   baseZ: number;
@@ -238,6 +230,7 @@ export interface WorldGraphicsConfig {
   maxNpcDist: number;
   maxPsdDist: number;
   maxNpcsPerStation: number;
+  cityDensity: number;
 }
 
 export interface ChattogramWorld {
@@ -245,7 +238,6 @@ export interface ChattogramWorld {
   curve: StationAlignedRouteCurve;
   totalLengthM: number;
   stations: StationInstance[];
-  traffic: TrafficVehicle[];
   boats: RiverBoat[];
   buildingMat: THREE.MeshStandardMaterial;
   buildingLitMat: THREE.MeshStandardMaterial;
@@ -2208,7 +2200,6 @@ export function buildChattogramWorld(
   const binLidInst = makeManagedInst(binLidGeo, binSlotMat, stBinLidMatrices);
 
   const boats: RiverBoat[] = [];
-  const traffic: TrafficVehicle[] = [];
   buildingLitMat.vertexColors = true;
   const waterMat = new THREE.MeshStandardMaterial({
     map: waterTex,
@@ -2222,77 +2213,12 @@ export function buildChattogramWorld(
   root.add(osmCityRoot);
   const osmCity = createOsmCityStreamer(line, totalLengthM, osmCityRoot, {
     road: roadMat,
+    sidewalk: sidewalkMat,
     water: waterMat,
     green: groundMat,
     facade: buildingLitMat,
     hill: hillMat,
   }, curve.getRoutePoints());
-  const cngGreenMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const busMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const carMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const cngParts = [
-    { geo: new THREE.BoxGeometry(1.38, 0.68, 2.35), color: 0x1e8a4c, matrix: new THREE.Matrix4().makeTranslation(0, 0.58, 0) },
-    { geo: new THREE.BoxGeometry(1.32, 0.62, 1.85), color: 0x1c2124, matrix: new THREE.Matrix4().makeTranslation(0, 1.2, 0.14) },
-    { geo: new THREE.BoxGeometry(1.12, 0.46, 0.12), color: 0x4b7f96, matrix: new THREE.Matrix4().makeTranslation(0, 1.15, -0.82) },
-  ];
-  const busParts = [
-    { geo: new THREE.BoxGeometry(2.45, 2.55, 8.2), color: 0xf4f7f8, matrix: new THREE.Matrix4().makeTranslation(0, 1.65, 0) },
-    { geo: new THREE.BoxGeometry(2.5, 0.62, 8.22), color: 0x206fa0, matrix: new THREE.Matrix4().makeTranslation(0, 1.15, 0) },
-    { geo: new THREE.BoxGeometry(2.49, 0.85, 7.2), color: 0x4b7f96, matrix: new THREE.Matrix4().makeTranslation(0, 2.15, 0) },
-  ];
-  const carParts = [
-    { geo: new THREE.BoxGeometry(1.82, 0.66, 4.1), color: 0xffffff, matrix: new THREE.Matrix4().makeTranslation(0, 0.62, 0) },
-    { geo: new THREE.BoxGeometry(1.56, 0.56, 2.2), color: 0xffffff, matrix: new THREE.Matrix4().makeTranslation(0, 1.2, 0.2) },
-    { geo: new THREE.BoxGeometry(1.6, 0.42, 1.8), color: 0x4b7f96, matrix: new THREE.Matrix4().makeTranslation(0, 1.2, 0.2) },
-  ];
-  const cngGeo = mergeColoredParts(cngParts);
-  const busGeo = mergeColoredParts(busParts);
-  const carGeo = mergeColoredParts(carParts);
-  for (const part of [...cngParts, ...busParts, ...carParts]) part.geo.dispose();
-  const trafficInst = {
-    cng: new THREE.InstancedMesh(cngGeo, cngGreenMat, 20),
-    bus: new THREE.InstancedMesh(busGeo, busMat, 10),
-    car: new THREE.InstancedMesh(carGeo, carMat, 28),
-  };
-  for (const inst of Object.values(trafficInst)) {
-    inst.frustumCulled = false;
-    root.add(inst);
-  }
-  const trafficAgents: {
-    kind: keyof typeof trafficInst;
-    slot: number;
-    t: number;
-    speedT: number;
-    laneOffsetX: number;
-    direction: 1 | -1;
-  }[] = [];
-  const trafficSlots = { cng: 0, bus: 0, car: 0 };
-  for (let index = 0; index < 58; index += 1) {
-    const kind = index % 3 === 0 ? 'cng' : index % 6 === 1 ? 'bus' : 'car';
-    const direction: 1 | -1 = index % 2 === 0 ? 1 : -1;
-    const lane = index % 4 < 2 ? 0 : 1;
-    const slot = trafficSlots[kind]++;
-    const seed = index * 37 + 11;
-    trafficAgents.push({
-      kind,
-      slot,
-      t: ((seed * 83) % 997) / 997,
-      speedT: (0.0018 + ((seed * 13) % 11) / 10_000) * direction,
-      laneOffsetX: direction * (3.5 + lane * 1.8),
-      direction,
-    });
-    if (kind === 'car') {
-      const colors = [0xd63b3b, 0xf2f4f6, 0x2c4b6e, 0xd8a12d, 0x3b444b];
-      trafficInst.car.setColorAt(slot, new THREE.Color(colors[index % colors.length]));
-    }
-  }
-  for (const inst of Object.values(trafficInst)) {
-    inst.count = inst === trafficInst.cng ? trafficSlots.cng
-      : inst === trafficInst.bus ? trafficSlots.bus : trafficSlots.car;
-    inst.computeBoundingSphere();
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-  }
-  disposables.push(cngGeo, busGeo, carGeo, cngGreenMat, busMat, carMat);
 
   // 10. Stylized Afternoon Clouds — ALL 48 puffs in 1 single InstancedMesh!
   const cloudsGroup = new THREE.Group();
@@ -2421,9 +2347,7 @@ export function buildChattogramWorld(
     setWetness(wetWeather);
     rainGeo.setDrawRange(0, (isLow ? Math.floor(rainCount * 0.32) : rainCount) * 2);
     osmCity.setLowQuality(isLow);
-    trafficInst.cng.count = isLow ? Math.floor(trafficSlots.cng * 0.5) : trafficSlots.cng;
-    trafficInst.bus.count = isLow ? Math.floor(trafficSlots.bus * 0.5) : trafficSlots.bus;
-    trafficInst.car.count = isLow ? Math.floor(trafficSlots.car * 0.5) : trafficSlots.car;
+    osmCity.setDensity(cfg.cityDensity);
     louverInst.visible = !isLow;
     binBodyInst.visible = !isLow;
     binLidInst.visible = !isLow;
@@ -2443,35 +2367,12 @@ export function buildChattogramWorld(
     trackDistanceM = 0
   ) => {
     osmCity.requestAt(trackDistanceM);
-    osmCity.update(dt);
+    osmCity.update(dt, rainCenter);
     // Scroll water ripples smoothly
     waterTex.offset.y = (elapsed * 0.025) % 1;
 
     // Gentle cloud drift
     cloudsGroup.position.x = Math.sin(elapsed * 0.015) * 35;
-
-    for (const vehicle of trafficAgents) {
-      vehicle.t = (vehicle.t + vehicle.speedT * dt + 1) % 1;
-      curve.getPointAt(vehicle.t, _p);
-      curve.getTangentAt(vehicle.t, _t).normalize();
-      _right.crossVectors(_t, _up).normalize();
-      _tmpDummy.position.set(
-        _p.x + _right.x * vehicle.laneOffsetX,
-        0.08,
-        _p.z + _right.z * vehicle.laneOffsetX
-      );
-      _tmpDummy.rotation.set(
-        0,
-        Math.atan2(_t.x * vehicle.direction, _t.z * vehicle.direction) + Math.PI,
-        0
-      );
-      _tmpDummy.scale.set(1, 1, 1);
-      _tmpDummy.updateMatrix();
-      trafficInst[vehicle.kind].setMatrixAt(vehicle.slot, _tmpDummy.matrix);
-    }
-    for (const inst of Object.values(trafficInst)) {
-      inst.instanceMatrix.needsUpdate = true;
-    }
 
     // Distance-cull moving PSD doors & walking NPCs far from camera
     const refPos = cameraPos ?? rainCenter;
@@ -2538,7 +2439,6 @@ export function buildChattogramWorld(
     curve,
     totalLengthM,
     stations,
-    traffic,
     boats,
     buildingMat,
     buildingLitMat,
